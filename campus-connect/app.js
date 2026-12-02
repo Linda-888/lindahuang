@@ -1,0 +1,1001 @@
+const byId = (id) => document.getElementById(id);
+const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const CALENDAR_START = 8 * 60;
+const CALENDAR_END = 22 * 60;
+const CALENDAR_STEP = 30;
+const MAX_AVAILABILITY_RANGES = 28;
+let calendarDrag = null;
+let suppressCalendarClickUntil = 0;
+
+const state = {
+  me: null,
+  authMode: 'register',
+  view: 'match',
+  availability: [],
+  match: null,
+  invitations: { incoming: [], outgoing: [] },
+  events: [],
+  activeEventId: null,
+  eventDetail: null,
+  connections: [],
+  conversations: [],
+  activeConversationId: null,
+  lastMessagesKey: '',
+  guideStep: 0,
+};
+
+function node(tag, className = '', textValue = '') {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (textValue) element.textContent = textValue;
+  return element;
+}
+
+function messageText(error) {
+  return error?.message || 'Something went wrong. Please try again.';
+}
+
+async function request(path, method = 'GET', body) {
+  const options = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
+  if (body !== undefined) {
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new Error('Could not reach the site. Check that the server is running.');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+let noticeTimer;
+function notice(text, isError = false) {
+  const element = byId('notice');
+  element.textContent = text;
+  element.classList.toggle('is-error', isError);
+  element.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { element.hidden = true; }, 5000);
+}
+
+function formError(id, text = '') {
+  const element = byId(id);
+  element.textContent = text;
+  element.hidden = !text;
+}
+
+function formatTime(value) {
+  if (!/^\d{2}:\d{2}$/.test(value || '')) return value || '';
+  const [hour, minute] = value.split(':').map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+function formatSlot(slot) {
+  return `${slot.day}, ${formatTime(slot.start)}–${formatTime(slot.end)}`;
+}
+
+function firstName(name) {
+  return String(name || '').trim().split(/\s+/)[0] || 'friend';
+}
+
+function initial(name) {
+  return firstName(name).slice(0, 1).toUpperCase();
+}
+
+function parsedList(value) {
+  const seen = new Set();
+  return value.split(/[,\n]/).map((item) => item.trim()).filter((item) => {
+    const key = item.toLocaleLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const registering = mode === 'register';
+  byId('register-tab').classList.toggle('is-active', registering);
+  byId('register-tab').setAttribute('aria-pressed', String(registering));
+  byId('login-tab').classList.toggle('is-active', !registering);
+  byId('login-tab').setAttribute('aria-pressed', String(!registering));
+  byId('name-field').hidden = !registering;
+  byId('auth-name').required = registering;
+  byId('auth-password').autocomplete = registering ? 'new-password' : 'current-password';
+  byId('auth-title').textContent = registering ? 'Get started' : 'Welcome back';
+  byId('auth-submit').replaceChildren(document.createTextNode(registering ? 'Create account ' : 'Sign in '), node('span', '', '↗'));
+  formError('auth-error');
+}
+
+function showSignedOut() {
+  state.me = null;
+  state.match = null;
+  state.activeConversationId = null;
+  byId('auth-screen').hidden = false;
+  byId('app-screen').hidden = true;
+  byId('account-actions').hidden = true;
+}
+
+async function showSignedIn(user) {
+  state.me = user;
+  byId('auth-screen').hidden = true;
+  byId('app-screen').hidden = false;
+  byId('account-actions').hidden = false;
+  byId('account-name').textContent = user.name;
+  byId('sidebar-greeting').textContent = `Hi, ${firstName(user.name)}. Let's find your people.`;
+  fillProfile(user);
+  await Promise.allSettled([loadInvitations(), loadConversations()]);
+  if (!hasCompleteProfile()) {
+    showView('profile');
+    notice('Add your interests and some free time to find a match.');
+  } else {
+    showView('match');
+  }
+}
+
+function hasCompleteProfile() {
+  if (!state.me) return false;
+  const interests = [...(state.me.hobbies || []), ...(state.me.activities || [])];
+  return interests.length > 0 && (state.me.availability || []).length > 0;
+}
+
+function showView(view) {
+  state.view = view;
+  for (const element of document.querySelectorAll('.view')) element.hidden = element.id !== `view-${view}`;
+  for (const button of document.querySelectorAll('.nav-button')) {
+    const active = button.dataset.view === view;
+    button.classList.toggle('is-active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (view === 'match') loadMatch().catch((error) => notice(messageText(error), true));
+  if (view === 'events') loadEvents().catch((error) => notice(messageText(error), true));
+  if (view === 'invitations') loadInvitations().catch((error) => notice(messageText(error), true));
+  if (view === 'messages') loadConversations().catch((error) => notice(messageText(error), true));
+  if (view === 'profile') resetGuide();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
+function fillProfile(user) {
+  byId('hobbies-input').value = (user.hobbies || []).join(', ');
+  byId('activities-input').value = (user.activities || []).join(', ');
+  state.availability = normalizeAvailability(user.availability || []);
+  renderAvailability();
+  renderCalendar();
+}
+
+function timeMinutes(value) {
+  const [hour, minute] = value.split(':').map(Number);
+  return hour * 60 + minute;
+}
+
+function minuteTime(value) {
+  return `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function normalizeAvailability(slots) {
+  const result = [];
+  for (const day of DAY_ORDER) {
+    const ranges = slots.filter((slot) => slot.day === day).map((slot) => ({
+      start: timeMinutes(slot.start), end: timeMinutes(slot.end),
+    })).filter((slot) => slot.start >= 0 && slot.start < slot.end && slot.end <= 1440)
+      .sort((a, b) => a.start - b.start || a.end - b.end);
+    const merged = [];
+    for (const range of ranges) {
+      const previous = merged[merged.length - 1];
+      if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+      else merged.push({ ...range });
+    }
+    for (const range of merged) result.push({ day, start: minuteTime(range.start), end: minuteTime(range.end) });
+  }
+  return result;
+}
+
+function setAvailability(slots) {
+  const normalized = normalizeAvailability(slots);
+  if (normalized.length > MAX_AVAILABILITY_RANGES) {
+    formError('profile-error', `You can save up to ${MAX_AVAILABILITY_RANGES} separate free-time ranges. Join nearby times or remove one first.`);
+    renderCalendar();
+    return false;
+  }
+  state.availability = normalized;
+  formError('profile-error');
+  renderAvailability();
+  renderCalendar();
+  return true;
+}
+
+function addInterval(day, start, end) {
+  return setAvailability([...state.availability, { day, start: minuteTime(start), end: minuteTime(end) }]);
+}
+
+function removeInterval(day, start, end) {
+  const next = [];
+  for (const slot of state.availability) {
+    if (slot.day !== day) { next.push(slot); continue; }
+    const slotStart = timeMinutes(slot.start);
+    const slotEnd = timeMinutes(slot.end);
+    if (slotEnd <= start || slotStart >= end) { next.push(slot); continue; }
+    if (slotStart < start) next.push({ day, start: slot.start, end: minuteTime(start) });
+    if (slotEnd > end) next.push({ day, start: minuteTime(end), end: slot.end });
+  }
+  return setAvailability(next);
+}
+
+function coveredMinutes(day, start, end) {
+  return state.availability.reduce((total, slot) => {
+    if (slot.day !== day) return total;
+    return total + Math.max(0, Math.min(end, timeMinutes(slot.end)) - Math.max(start, timeMinutes(slot.start)));
+  }, 0);
+}
+
+function renderCalendar() {
+  const calendar = byId('availability-calendar');
+  calendar.replaceChildren();
+  calendar.append(node('div', 'calendar-corner', 'Time'));
+  for (const day of DAY_ORDER) calendar.append(node('div', 'calendar-day', day.slice(0, 3)));
+  for (let start = CALENDAR_START; start < CALENDAR_END; start += CALENDAR_STEP) {
+    const half = start % 60 !== 0;
+    calendar.append(node('div', `calendar-time${half ? ' is-half' : ''}`, half ? '' : formatTime(minuteTime(start))));
+    for (const day of DAY_ORDER) {
+      const coverage = coveredMinutes(day, start, start + CALENDAR_STEP);
+      const cell = node('button', `calendar-slot${half ? ' is-half' : ''}${coverage >= CALENDAR_STEP ? ' is-free' : coverage > 0 ? ' is-partial' : ''}`);
+      cell.type = 'button';
+      cell.dataset.day = day;
+      cell.dataset.start = String(start);
+      const status = coverage >= CALENDAR_STEP ? 'free' : coverage > 0 ? 'partly free' : 'not free';
+      cell.setAttribute('aria-label', `${day} ${formatTime(minuteTime(start))} to ${formatTime(minuteTime(start + CALENDAR_STEP))}, ${status}`);
+      cell.setAttribute('aria-pressed', coverage >= CALENDAR_STEP ? 'true' : coverage > 0 ? 'mixed' : 'false');
+      cell.addEventListener('click', (event) => {
+        if (event.detail !== 0 || Date.now() < suppressCalendarClickUntil) return;
+        toggleCalendarCell(day, start);
+      });
+      calendar.append(cell);
+    }
+  }
+}
+
+function toggleCalendarCell(day, start) {
+  if (coveredMinutes(day, start, start + CALENDAR_STEP) > 0) removeInterval(day, start, start + CALENDAR_STEP);
+  else addInterval(day, start, start + CALENDAR_STEP);
+}
+
+function calendarCellAtPoint(event) {
+  const found = document.elementFromPoint(event.clientX, event.clientY);
+  const cell = found?.closest?.('.calendar-slot');
+  return cell && byId('availability-calendar').contains(cell) ? cell : null;
+}
+
+function previewCalendarDrag() {
+  const drag = calendarDrag;
+  for (const cell of byId('availability-calendar').querySelectorAll('.calendar-slot')) {
+    const start = Number(cell.dataset.start);
+    const selected = drag && cell.dataset.day === drag.day && start >= Math.min(drag.anchor, drag.last) && start <= Math.max(drag.anchor, drag.last);
+    cell.classList.toggle('is-preview-add', Boolean(selected && drag.mode === 'add'));
+    cell.classList.toggle('is-preview-remove', Boolean(selected && drag.mode === 'remove'));
+  }
+}
+
+function calendarPointerDown(event) {
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  const cell = event.target.closest?.('.calendar-slot');
+  if (!cell) return;
+  event.preventDefault();
+  const start = Number(cell.dataset.start);
+  calendarDrag = {
+    pointerId: event.pointerId,
+    day: cell.dataset.day,
+    anchor: start,
+    last: start,
+    mode: coveredMinutes(cell.dataset.day, start, start + CALENDAR_STEP) > 0 ? 'remove' : 'add',
+  };
+  byId('availability-calendar').setPointerCapture(event.pointerId);
+  previewCalendarDrag();
+}
+
+function calendarPointerMove(event) {
+  if (!calendarDrag || calendarDrag.pointerId !== event.pointerId) return;
+  const cell = calendarCellAtPoint(event);
+  if (!cell || cell.dataset.day !== calendarDrag.day) return;
+  const start = Number(cell.dataset.start);
+  if (start === calendarDrag.last) return;
+  calendarDrag.last = start;
+  previewCalendarDrag();
+}
+
+function calendarPointerEnd(event) {
+  if (!calendarDrag || calendarDrag.pointerId !== event.pointerId) return;
+  if (event.type === 'pointerup') {
+    calendarPointerMove(event);
+    const { day, anchor, last, mode } = calendarDrag;
+    const start = Math.min(anchor, last);
+    const end = Math.max(anchor, last) + CALENDAR_STEP;
+    calendarDrag = null;
+    suppressCalendarClickUntil = Date.now() + 400;
+    if (mode === 'add') addInterval(day, start, end);
+    else removeInterval(day, start, end);
+  } else {
+    calendarDrag = null;
+    previewCalendarDrag();
+  }
+}
+
+function renderAvailability() {
+  const list = byId('availability-list');
+  list.replaceChildren();
+  if (!state.availability.length) {
+    list.append(node('span', 'form-note', 'No free times added yet.'));
+    return;
+  }
+  state.availability.forEach((slot, index) => {
+    const chip = node('span', 'availability-chip');
+    chip.append(node('span', '', formatSlot(slot)));
+    const remove = node('button', '', '×');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Remove ${formatSlot(slot)}`);
+    remove.addEventListener('click', () => {
+      setAvailability(state.availability.filter((_, currentIndex) => currentIndex !== index));
+    });
+    chip.append(remove);
+    list.append(chip);
+  });
+}
+
+function addAvailability() {
+  const slot = {
+    day: byId('slot-day').value,
+    start: byId('slot-start').value,
+    end: byId('slot-end').value,
+  };
+  if (!slot.start || !slot.end || slot.start >= slot.end) {
+    formError('profile-error', 'Choose an end time that comes after the start time.');
+    return;
+  }
+  if (coveredMinutes(slot.day, timeMinutes(slot.start), timeMinutes(slot.end)) >= timeMinutes(slot.end) - timeMinutes(slot.start)) {
+    formError('profile-error', 'That whole time is already on your profile.');
+    return;
+  }
+  addInterval(slot.day, timeMinutes(slot.start), timeMinutes(slot.end));
+}
+
+function guideBubble(message, fromUser = false) {
+  const container = byId('guide-messages');
+  container.append(node('div', `guide-bubble${fromUser ? ' is-you' : ''}`, message));
+  container.scrollTop = container.scrollHeight;
+}
+
+function resetGuide() {
+  state.guideStep = 0;
+  byId('guide-messages').replaceChildren();
+  byId('guide-form').hidden = false;
+  byId('guide-input').value = '';
+  byId('guide-input').placeholder = 'Type a few hobbies, separated by commas';
+  guideBubble('Hi! What hobbies and interests do you enjoy? You can list a few, separated by commas.');
+}
+
+function guideReply(event) {
+  event.preventDefault();
+  const input = byId('guide-input');
+  const reply = input.value.trim();
+  if (!reply) { input.focus(); return; }
+  guideBubble(reply, true);
+  input.value = '';
+  if (state.guideStep === 0) {
+    byId('hobbies-input').value = parsedList(reply).join(', ');
+    state.guideStep = 1;
+    input.placeholder = 'Badminton, board games, study together…';
+    guideBubble('Nice. What activities would you like to do with someone else?');
+  } else if (state.guideStep === 1) {
+    byId('activities-input').value = parsedList(reply).join(', ');
+    state.guideStep = 2;
+    byId('guide-form').hidden = true;
+    guideBubble('Great! Pick times on the calendar or enter exact times below, then save. I’ll look for one person with a shared interest and a shared time.');
+    byId('calendar-scroll').focus();
+  }
+}
+
+async function saveProfile(event) {
+  event.preventDefault();
+  const hobbies = parsedList(byId('hobbies-input').value);
+  const activities = parsedList(byId('activities-input').value);
+  if (!hobbies.length && !activities.length) {
+    formError('profile-error', 'Add at least one hobby or activity so we can find a match.');
+    return;
+  }
+  if (!state.availability.length) {
+    formError('profile-error', 'Add at least one time you’re free.');
+    return;
+  }
+  if (state.availability.length > MAX_AVAILABILITY_RANGES) {
+    formError('profile-error', `You can save up to ${MAX_AVAILABILITY_RANGES} separate free-time ranges.`);
+    return;
+  }
+  formError('profile-error');
+  const button = byId('save-profile');
+  button.disabled = true;
+  try {
+    const data = await request('/api/profile', 'PATCH', { hobbies, activities, availability: state.availability });
+    state.me = data.user;
+    fillProfile(data.user);
+    notice('Profile saved. Looking for your match!');
+    showView('match');
+  } catch (error) {
+    formError('profile-error', messageText(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function emptyState(title, description, buttonText, onClick) {
+  const card = node('div', 'empty-state');
+  card.append(node('span', 'empty-icon', '✳'));
+  card.append(node('h2', '', title));
+  card.append(node('p', '', description));
+  if (buttonText) {
+    const button = node('button', 'button button-primary', buttonText);
+    button.type = 'button';
+    button.addEventListener('click', onClick);
+    card.append(button);
+  }
+  return card;
+}
+
+async function loadMatch() {
+  if (!state.me) return;
+  const target = byId('match-content');
+  if (!hasCompleteProfile()) {
+    state.match = null;
+    target.replaceChildren(emptyState('Tell us what you like.', 'Add a few interests and times you’re free. We’ll use both to suggest someone to meet.', 'Set up your profile', () => showView('profile')));
+    return;
+  }
+  target.replaceChildren(node('div', 'small-empty', 'Looking for a shared interest and a shared time…'));
+  const data = await request('/api/match');
+  state.match = data.match;
+  renderMatch();
+}
+
+function renderMatch() {
+  const target = byId('match-content');
+  target.replaceChildren();
+  const match = state.match;
+  if (!match) {
+    const empty = emptyState('No match at a shared time yet.', 'Try adding another activity or free time. To test with a friend, create a second account in another browser or private window.', 'Edit interests and times', () => showView('profile'));
+    const retry = node('button', 'button button-outline', 'Check again');
+    retry.type = 'button';
+    retry.style.marginLeft = '8px';
+    retry.addEventListener('click', () => loadMatch().catch((error) => notice(messageText(error), true)));
+    empty.append(retry);
+    target.append(empty);
+    return;
+  }
+  const card = node('article', 'match-card');
+  const top = node('div', 'match-card-top');
+  top.append(node('p', 'match-kicker', 'Your suggested match'));
+  const person = node('div', 'match-person');
+  person.append(node('span', 'person-avatar', initial(match.name)));
+  const personText = node('div');
+  personText.append(node('h2', '', match.name));
+  personText.append(node('p', '', 'A shared interest and a time to meet'));
+  person.append(personText);
+  top.append(person);
+  card.append(top);
+  const body = node('div', 'match-card-body');
+  const interests = [...(match.shared_activities || []), ...(match.shared_hobbies || [])];
+  const sharedText = interests.length ? interests.join(', ') : 'the same interest';
+  body.append(reason('✳', 'You both enjoy', sharedText));
+  body.append(reason('◷', 'You’re both free', formatSlot(match.overlap)));
+  const tags = node('div', 'tag-row');
+  for (const interest of interests.slice(0, 8)) tags.append(node('span', 'tag', interest));
+  body.append(tags);
+  const form = node('form', 'invite-form');
+  form.append(node('h3', '', 'Want to make a plan?'));
+  const activityField = node('div', 'field');
+  const activityLabel = node('label', '', 'Invite them to');
+  activityLabel.htmlFor = 'invite-activity';
+  const activitySelect = node('select');
+  activitySelect.id = 'invite-activity';
+  activitySelect.required = true;
+  for (const interest of interests) {
+    const option = node('option', '', interest);
+    option.value = interest;
+    activitySelect.append(option);
+  }
+  activityField.append(activityLabel, activitySelect);
+  const messageField = node('div', 'field');
+  const messageLabel = node('label', '', 'A note (optional)');
+  messageLabel.htmlFor = 'invite-message';
+  const messageInput = node('textarea');
+  messageInput.id = 'invite-message';
+  messageInput.rows = 2;
+  messageInput.maxLength = 500;
+  messageInput.placeholder = 'Hi! Want to play badminton together?';
+  messageField.append(messageLabel, messageInput);
+  const send = node('button', 'button button-primary', `Invite ${firstName(match.name)} ↗`);
+  send.type = 'submit';
+  const existingActions = node('div', 'match-actions');
+  form.append(activityField, messageField, send, existingActions);
+  const updateInvitationState = () => {
+    const existing = state.invitations.outgoing.find((invitation) =>
+      invitation.to_user_id === match.id &&
+      invitation.status !== 'declined' &&
+      invitation.activity.toLocaleLowerCase() === activitySelect.value.toLocaleLowerCase() &&
+      invitation.day === match.overlap.day &&
+      invitation.start === match.overlap.start &&
+      invitation.end === match.overlap.end
+    );
+    existingActions.replaceChildren();
+    messageField.hidden = send.hidden = Boolean(existing);
+    if (!existing) return;
+    existingActions.append(statusChip(existing.status));
+    if (existing.status === 'pending') existingActions.append(node('span', 'form-note', 'Waiting for their reply. You can see the invitation under Invitations.'));
+    if (existing.status === 'accepted' && existing.conversation_id) {
+      const chat = node('button', 'button button-primary', 'Open chat ↗');
+      chat.type = 'button';
+      chat.addEventListener('click', () => openConversation(existing.conversation_id));
+      existingActions.append(chat);
+    }
+  };
+  activitySelect.addEventListener('change', updateInvitationState);
+  updateInvitationState();
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (send.hidden) return;
+    send.disabled = true;
+    try {
+      await request('/api/invitations', 'POST', {
+        to_user_id: match.id,
+        activity: activitySelect.value,
+        day: match.overlap.day,
+        start: match.overlap.start,
+        end: match.overlap.end,
+        message: messageInput.value.trim(),
+      });
+      notice(`Invitation sent to ${firstName(match.name)}.`);
+      await loadInvitations();
+      renderMatch();
+    } catch (error) {
+      notice(messageText(error), true);
+      send.disabled = false;
+    }
+  });
+  body.append(form);
+  card.append(body);
+  target.append(card);
+}
+
+function reason(icon, heading, detail) {
+  const row = node('div', 'reason-line');
+  row.append(node('span', 'reason-icon', icon));
+  const copy = node('div');
+  copy.append(node('strong', '', heading));
+  copy.append(node('p', '', detail));
+  row.append(copy);
+  return row;
+}
+
+function statusChip(status) {
+  return node('span', `status-chip status-${status}`, status);
+}
+
+async function loadEvents() {
+  if (!state.me) return;
+  byId('event-list').replaceChildren(node('div', 'small-empty', 'Loading your events…'));
+  const [eventsData, connectionsData] = await Promise.all([
+    request('/api/events'),
+    request('/api/meet-again'),
+  ]);
+  state.events = eventsData.events;
+  state.connections = connectionsData.connections;
+  if (!state.events.some((event) => event.id === state.activeEventId)) {
+    state.activeEventId = state.events[0]?.id || null;
+  }
+  renderEventList();
+  renderConnections();
+  if (state.activeEventId) await loadEventDetail(state.activeEventId);
+  else renderEventDetail();
+}
+
+function renderEventList() {
+  const list = byId('event-list');
+  list.replaceChildren();
+  if (!state.events.length) {
+    list.append(node('div', 'small-empty', 'No events yet. Create one or join with a code after you meet people.'));
+    return;
+  }
+  for (const event of state.events) {
+    const button = node('button', `event-item${event.id === state.activeEventId ? ' is-active' : ''}`);
+    button.type = 'button';
+    button.append(node('strong', '', event.name));
+    const count = event.attendee_count === 1 ? '1 person' : `${event.attendee_count} people`;
+    button.append(node('span', '', count));
+    button.addEventListener('click', () => {
+      state.activeEventId = event.id;
+      renderEventList();
+      loadEventDetail(event.id).catch((error) => notice(messageText(error), true));
+    });
+    list.append(button);
+  }
+}
+
+async function loadEventDetail(id) {
+  byId('event-detail').replaceChildren(node('div', 'small-empty', 'Loading the people at this event…'));
+  const detail = await request(`/api/events/${id}`);
+  if (state.activeEventId !== id) return;
+  state.eventDetail = detail;
+  renderEventDetail();
+}
+
+function renderEventDetail() {
+  const target = byId('event-detail');
+  target.replaceChildren();
+  const detail = state.eventDetail;
+  if (!state.activeEventId || !detail || detail.event.id !== state.activeEventId) {
+    target.append(node('div', 'small-empty', 'Choose an event to see who joined.'));
+    return;
+  }
+  const card = node('div', 'event-detail-card');
+  const heading = node('div', 'event-detail-header');
+  heading.append(node('strong', '', detail.event.name));
+  heading.append(node('p', '', 'Share this code with people who were there so they can join this space.'));
+  const code = node('div', 'event-code');
+  code.append(node('span', '', 'Event code'), node('strong', '', detail.event.code));
+  heading.append(code);
+  card.append(heading);
+  const attendees = node('div', 'attendee-list');
+  const others = detail.attendees.filter((person) => person.id !== state.me.id);
+  if (!others.length) {
+    attendees.append(node('div', 'small-empty', 'You’re the first here. Share the event code so others can join.'));
+  }
+  for (const person of others) {
+    const row = node('div', 'attendee-row');
+    row.append(node('span', 'small-avatar', initial(person.name)));
+    row.append(node('span', 'attendee-name', person.name));
+    if (person.mutual) {
+      row.append(node('span', 'status-chip status-accepted', 'You both chose each other'));
+    } else if (person.selected_by_me) {
+      row.append(node('span', 'quiet-status', 'You’d meet again'));
+    } else {
+      const button = node('button', 'button button-soft button-small', 'I’d meet again');
+      button.type = 'button';
+      button.setAttribute('aria-label', `Say you would meet ${person.name} again`);
+      button.addEventListener('click', () => chooseMeetAgain(detail.event.id, person.id, person.name, button));
+      row.append(button);
+    }
+    attendees.append(row);
+  }
+  card.append(attendees);
+  target.append(card);
+}
+
+async function chooseMeetAgain(eventId, personId, name, button) {
+  button.disabled = true;
+  try {
+    const data = await request(`/api/events/${eventId}/meet-again`, 'POST', { to_user_id: personId });
+    notice(data.status === 'mutual'
+      ? `You and ${firstName(name)} both want to meet again. You can chat now.`
+      : 'Saved privately. A connection appears only if they choose you too.');
+    await Promise.all([loadEventDetail(eventId), loadConnections(), loadConversations()]);
+  } catch (error) {
+    notice(messageText(error), true);
+    button.disabled = false;
+  }
+}
+
+async function loadConnections() {
+  const data = await request('/api/meet-again');
+  state.connections = data.connections;
+  renderConnections();
+}
+
+function renderConnections() {
+  const list = byId('connections-list');
+  list.replaceChildren();
+  if (!state.connections.length) {
+    list.append(node('div', 'small-empty', 'No mutual connections yet. When you and someone from an event both choose each other, they’ll appear here.'));
+    return;
+  }
+  for (const connection of state.connections) {
+    const card = node('article', 'connection-card');
+    const top = node('div', 'connection-card-top');
+    top.append(node('span', 'small-avatar', initial(connection.other_user.name)));
+    const title = node('div');
+    title.append(node('strong', '', connection.other_user.name));
+    title.append(node('span', '', `From ${connection.event.name}`));
+    top.append(title);
+    card.append(top);
+    if (connection.suggestion) {
+      card.append(node('p', 'connection-suggestion', `You could try ${connection.suggestion.activity} together on ${formatSlot(connection.suggestion.overlap)}.`));
+    } else {
+      card.append(node('p', '', 'You both want to meet again. Say hello and make a plan together.'));
+    }
+    const chat = node('button', 'button button-primary button-small', 'Open chat ↗');
+    chat.type = 'button';
+    chat.addEventListener('click', () => openConversation(connection.conversation_id));
+    card.append(chat);
+    list.append(card);
+  }
+}
+
+async function createEvent(event) {
+  event.preventDefault();
+  const form = byId('create-event-form');
+  if (!form.reportValidity()) return;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const data = await request('/api/events', 'POST', { name: byId('event-name').value.trim() });
+    byId('event-name').value = '';
+    state.activeEventId = data.event.id;
+    notice('Event space created. Share its code with people who were there.');
+    await loadEvents();
+  } catch (error) {
+    notice(messageText(error), true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function joinEvent(event) {
+  event.preventDefault();
+  const form = byId('join-event-form');
+  if (!form.reportValidity()) return;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const data = await request('/api/events/join', 'POST', { code: byId('event-code').value.trim().toUpperCase() });
+    byId('event-code').value = '';
+    state.activeEventId = data.event.id;
+    notice(`Joined ${data.event.name}.`);
+    await loadEvents();
+  } catch (error) {
+    notice(messageText(error), true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadInvitations() {
+  if (!state.me) return;
+  state.invitations = await request('/api/invitations');
+  renderInvitations();
+  const pending = state.invitations.incoming.filter((item) => item.status === 'pending').length;
+  byId('invite-count').hidden = !pending;
+  byId('invite-count').textContent = String(pending);
+  if (state.view === 'match' && state.match) renderMatch();
+}
+
+function renderInvitations() {
+  byId('incoming-count').textContent = `(${state.invitations.incoming.length})`;
+  byId('outgoing-count').textContent = `(${state.invitations.outgoing.length})`;
+  renderInviteList('incoming-list', state.invitations.incoming, true);
+  renderInviteList('outgoing-list', state.invitations.outgoing, false);
+}
+
+function renderInviteList(id, items, incoming) {
+  const list = byId(id);
+  list.replaceChildren();
+  if (!items.length) {
+    list.append(node('div', 'small-empty', incoming ? 'No invitations yet. When someone invites you, it will appear here.' : 'No invitations sent yet. Find a match and invite them to do something.'));
+    return;
+  }
+  for (const invitation of items) list.append(inviteCard(invitation, incoming));
+}
+
+function inviteCard(invitation, incoming) {
+  const card = node('article', 'invite-card');
+  const who = incoming ? invitation.from_name : invitation.to_name;
+  const top = node('div', 'invite-card-top');
+  top.append(node('span', 'small-avatar', initial(who)));
+  const person = node('div', 'invite-person');
+  person.append(node('strong', '', who));
+  person.append(node('span', '', incoming ? 'Invited you' : 'You invited them'));
+  top.append(person, statusChip(invitation.status));
+  card.append(top);
+  card.append(node('p', 'invite-detail', invitation.activity));
+  card.append(node('p', 'invite-time', formatSlot(invitation)));
+  if (invitation.message) card.append(node('p', 'invite-message', invitation.message));
+  const actions = node('div', 'invite-actions');
+  if (incoming && invitation.status === 'pending') {
+    const accept = node('button', 'button button-primary button-small', 'Accept');
+    const decline = node('button', 'button button-danger button-small', 'Decline');
+    accept.type = decline.type = 'button';
+    accept.addEventListener('click', () => respondToInvitation(invitation.id, true, accept, decline));
+    decline.addEventListener('click', () => respondToInvitation(invitation.id, false, accept, decline));
+    actions.append(accept, decline);
+  }
+  if (invitation.status === 'accepted' && invitation.conversation_id) {
+    const open = node('button', 'button button-outline button-small', 'Open chat ↗');
+    open.type = 'button';
+    open.addEventListener('click', () => openConversation(invitation.conversation_id));
+    actions.append(open);
+  }
+  if (actions.childNodes.length) card.append(actions);
+  return card;
+}
+
+async function respondToInvitation(id, accept, acceptButton, declineButton) {
+  acceptButton.disabled = declineButton.disabled = true;
+  try {
+    const data = await request(`/api/invitations/${id}/respond`, 'POST', { accept });
+    notice(accept ? 'Invitation accepted. You can chat now.' : 'Invitation declined.');
+    await Promise.all([loadInvitations(), loadConversations()]);
+    if (accept && data.conversation?.id) openConversation(data.conversation.id);
+  } catch (error) {
+    notice(messageText(error), true);
+    acceptButton.disabled = declineButton.disabled = false;
+  }
+}
+
+async function loadConversations() {
+  if (!state.me) return;
+  const data = await request('/api/conversations');
+  state.conversations = data.conversations;
+  if (!state.conversations.some((item) => item.id === state.activeConversationId)) {
+    state.activeConversationId = state.conversations[0]?.id || null;
+    state.lastMessagesKey = '';
+  }
+  renderConversationList();
+  if (state.view === 'messages') await loadMessages();
+}
+
+function renderConversationList() {
+  const list = byId('conversation-list');
+  list.replaceChildren();
+  if (!state.conversations.length) {
+    list.append(node('div', 'small-empty', 'No chats yet. A chat opens after an invitation is accepted.'));
+    return;
+  }
+  for (const conversation of state.conversations) {
+    const item = node('button', `conversation-item${conversation.id === state.activeConversationId ? ' is-active' : ''}`);
+    item.type = 'button';
+    item.append(node('strong', '', conversation.other_user.name));
+    item.append(node('span', '', conversation.last_message?.body || (conversation.source === 'meet_again' ? `Met at ${conversation.event_name}` : conversation.activity)));
+    item.addEventListener('click', () => {
+      state.activeConversationId = conversation.id;
+      state.lastMessagesKey = '';
+      renderConversationList();
+      loadMessages().catch((error) => notice(messageText(error), true));
+    });
+    list.append(item);
+  }
+}
+
+function openConversation(id) {
+  state.activeConversationId = id;
+  state.lastMessagesKey = '';
+  showView('messages');
+}
+
+async function loadMessages() {
+  const panel = byId('chat-panel');
+  const conversation = state.conversations.find((item) => item.id === state.activeConversationId);
+  if (!conversation) {
+    panel.replaceChildren();
+    const empty = node('div', 'chat-empty');
+    empty.append(node('span', '', '◌'), node('strong', '', 'Pick a conversation'), node('p', '', 'Your messages will appear here.'));
+    panel.append(empty);
+    return;
+  }
+  const data = await request(`/api/conversations/${conversation.id}/messages`);
+  const key = `${conversation.id}:${data.messages.map((item) => item.id).join(',')}`;
+  if (key === state.lastMessagesKey) return;
+  state.lastMessagesKey = key;
+  renderMessages(conversation, data.messages);
+}
+
+function renderMessages(conversation, messages) {
+  const panel = byId('chat-panel');
+  panel.replaceChildren();
+  const header = node('div', 'chat-header');
+  header.append(node('strong', '', conversation.other_user.name));
+  if (conversation.source === 'meet_again') {
+    const plan = conversation.day ? ` · ${conversation.activity} · ${formatSlot(conversation)}` : '';
+    header.append(node('span', '', `Met at ${conversation.event_name}${plan}`));
+  } else {
+    header.append(node('span', '', `${conversation.activity} · ${formatSlot(conversation)}`));
+  }
+  panel.append(header);
+  const scroll = node('div', 'message-scroll');
+  if (!messages.length) scroll.append(node('div', 'small-empty', 'Say hello and make a plan together.'));
+  for (const message of messages) {
+    const mine = message.sender_id === state.me.id;
+    const bubble = node('div', `message-bubble${mine ? ' is-mine' : ''}`);
+    bubble.append(node('span', '', message.body));
+    const timestamp = message.created_at ? new Date(message.created_at) : null;
+    if (timestamp && !Number.isNaN(timestamp.valueOf())) bubble.append(node('small', '', timestamp.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })));
+    scroll.append(bubble);
+  }
+  panel.append(scroll);
+  const form = node('form', 'chat-compose');
+  const input = node('input');
+  input.type = 'text';
+  input.maxLength = 2000;
+  input.required = true;
+  input.placeholder = `Message ${firstName(conversation.other_user.name)}…`;
+  input.setAttribute('aria-label', `Message ${conversation.other_user.name}`);
+  const send = node('button', 'button button-primary button-small', 'Send');
+  send.type = 'submit';
+  form.append(input, send);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const body = input.value.trim();
+    if (!body) return;
+    send.disabled = true;
+    try {
+      await request(`/api/conversations/${conversation.id}/messages`, 'POST', { body });
+      input.value = '';
+      state.lastMessagesKey = '';
+      await loadMessages();
+      await loadConversations();
+    } catch (error) {
+      notice(messageText(error), true);
+      send.disabled = false;
+    }
+  });
+  panel.append(form);
+  scroll.scrollTop = scroll.scrollHeight;
+}
+
+async function handleAuth(event) {
+  event.preventDefault();
+  formError('auth-error');
+  const form = byId('auth-form');
+  if (!form.reportValidity()) return;
+  const button = byId('auth-submit');
+  button.disabled = true;
+  const email = byId('auth-email').value.trim();
+  const password = byId('auth-password').value;
+  const body = state.authMode === 'register' ? { name: byId('auth-name').value.trim(), email, password } : { email, password };
+  try {
+    const data = await request(state.authMode === 'register' ? '/api/register' : '/api/login', 'POST', body);
+    form.reset();
+    await showSignedIn(data.user);
+  } catch (error) {
+    formError('auth-error', messageText(error));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function init() {
+  byId('register-tab').addEventListener('click', () => setAuthMode('register'));
+  byId('login-tab').addEventListener('click', () => setAuthMode('login'));
+  byId('auth-form').addEventListener('submit', handleAuth);
+  byId('logout-button').addEventListener('click', async () => {
+    try { await request('/api/logout', 'POST'); }
+    catch (error) { notice(messageText(error), true); }
+    showSignedOut();
+  });
+  for (const button of document.querySelectorAll('.nav-button')) button.addEventListener('click', () => showView(button.dataset.view));
+  byId('add-slot').addEventListener('click', addAvailability);
+  const calendar = byId('availability-calendar');
+  calendar.addEventListener('pointerdown', calendarPointerDown);
+  calendar.addEventListener('pointermove', calendarPointerMove);
+  calendar.addEventListener('pointerup', calendarPointerEnd);
+  calendar.addEventListener('pointercancel', calendarPointerEnd);
+  byId('profile-form').addEventListener('submit', saveProfile);
+  byId('guide-form').addEventListener('submit', guideReply);
+  byId('create-event-form').addEventListener('submit', createEvent);
+  byId('join-event-form').addEventListener('submit', joinEvent);
+  setAuthMode('register');
+  try {
+    const data = await request('/api/me');
+    await showSignedIn(data.user);
+  } catch (error) {
+    showSignedOut();
+    if (error.status !== 401) notice(messageText(error), true);
+  }
+  setInterval(() => {
+    if (state.me && state.view === 'messages' && state.activeConversationId) loadMessages().catch(() => {});
+  }, 5000);
+}
+
+document.addEventListener('DOMContentLoaded', init);

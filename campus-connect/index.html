@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f2">
+  <title>Together — find someone to do it with</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="site-shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="Together home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span></span>
+        <span>together<span class="brand-dot">.</span></span>
+      </a>
+      <span class="header-label">Find your people, one plan at a time.</span>
+      <div id="account-actions" class="account-actions" hidden>
+        <span id="account-name" class="account-name"></span>
+        <button id="logout-button" class="text-button" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <main id="auth-screen" class="auth-screen">
+      <section class="auth-intro" aria-labelledby="intro-title">
+        <div class="eyebrow"><span class="eyebrow-spark" aria-hidden="true">✳</span> Make a plan. Make a connection.</div>
+        <h1 id="intro-title">Good company starts with <em>doing something.</em></h1>
+        <p>Tell us what you like and when you’re free. We’ll suggest one student who shares an interest and a time to meet.</p>
+        <div class="example-card" aria-label="Example match">
+          <div class="example-avatars" aria-hidden="true"><span>J</span><span>M</span></div>
+          <div><strong>You both want to play badminton.</strong><span>And you’re both free Friday at 4:00 PM.</span></div>
+          <span class="example-arrow" aria-hidden="true">↗</span>
+        </div>
+      </section>
+      <section class="auth-card" aria-labelledby="auth-title">
+        <p class="card-kicker">Your next campus connection</p>
+        <h2 id="auth-title">Get started</h2>
+        <div class="auth-switch" role="group" aria-label="Account action">
+          <button id="register-tab" type="button" class="switch-button is-active" aria-pressed="true">Create account</button>
+          <button id="login-tab" type="button" class="switch-button" aria-pressed="false">Sign in</button>
+        </div>
+        <form id="auth-form" novalidate>
+          <div id="name-field" class="field">
+            <label for="auth-name">Your name</label>
+            <input id="auth-name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Alex Chen" required>
+          </div>
+          <div class="field">
+            <label for="auth-email">Email</label>
+            <input id="auth-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="alex@example.edu" required>
+          </div>
+          <div class="field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required>
+          </div>
+          <p id="auth-error" class="field-error" role="alert" hidden></p>
+          <button id="auth-submit" class="button button-primary button-full" type="submit">Create account <span aria-hidden="true">↗</span></button>
+        </form>
+        <p class="auth-hint">To try matching and chat locally, create a second account in another browser or private window.</p>
+      </section>
+    </main>
+
+    <div id="app-screen" class="app-layout" hidden>
+      <aside class="sidebar" aria-label="Main navigation">
+        <div class="sidebar-intro">
+          <p class="sidebar-kicker">Your space</p>
+          <strong id="sidebar-greeting">Let's find your people.</strong>
+        </div>
+        <nav class="nav-list" aria-label="Main">
+          <button class="nav-button is-active" type="button" data-view="match" aria-current="page"><span class="nav-icon" aria-hidden="true">✳</span> Your match</button>
+          <button class="nav-button" type="button" data-view="events"><span class="nav-icon" aria-hidden="true">♡</span> Meet again</button>
+          <button class="nav-button" type="button" data-view="invitations"><span class="nav-icon" aria-hidden="true">↗</span> Invitations <span id="invite-count" class="nav-count" hidden></span></button>
+          <button class="nav-button" type="button" data-view="messages"><span class="nav-icon" aria-hidden="true">◌</span> Messages</button>
+          <button class="nav-button" type="button" data-view="profile"><span class="nav-icon" aria-hidden="true">☷</span> Your profile</button>
+        </nav>
+        <div class="sidebar-note">
+          <span class="note-star" aria-hidden="true">✳</span>
+          <p>Start with something you both want to do. The connection can grow from there.</p>
+        </div>
+      </aside>
+
+      <div class="main-panel">
+        <section id="view-match" class="view" aria-labelledby="match-title">
+          <div class="view-heading"><div><p class="eyebrow">A good place to start</p><h1 id="match-title">Find someone to join you.</h1><p class="view-subtitle">One shared interest. One shared time. One simple invitation.</p></div><span class="heading-ornament" aria-hidden="true">✳</span></div>
+          <div id="match-content" class="match-content" aria-live="polite"></div>
+        </section>
+
+        <section id="view-events" class="view" aria-labelledby="events-title" hidden>
+          <div class="view-heading"><div><p class="eyebrow">After you meet</p><h1 id="events-title">Meet again.</h1><p class="view-subtitle">Keep a good connection going after a club or campus activity.</p></div><span class="heading-ornament" aria-hidden="true">♡</span></div>
+          <div class="meet-intro"><span class="meet-intro-icon" aria-hidden="true">♡</span><div><strong>Make the next hello easier.</strong><p>Create an event space and share its code with people who were there. You can privately choose someone you’d meet again. A connection appears only when you both choose each other.</p></div></div>
+          <div class="event-forms">
+            <form id="create-event-form" class="event-form"><h2>Start an event space</h2><p>For a club meetup, game, or other activity you attended.</p><div class="field"><label for="event-name">Event name</label><input id="event-name" type="text" maxlength="80" placeholder="Friday badminton" required></div><button class="button button-primary" type="submit">Create event <span aria-hidden="true">↗</span></button></form>
+            <form id="join-event-form" class="event-form"><h2>Join an event space</h2><p>Use the code shared by someone from the event.</p><div class="field"><label for="event-code">Event code</label><input id="event-code" type="text" maxlength="20" placeholder="ABCD12" autocapitalize="characters" required></div><button class="button button-outline" type="submit">Join event <span aria-hidden="true">↗</span></button></form>
+          </div>
+          <div class="event-workspace"><div class="event-list-section"><h2>Your events</h2><div id="event-list" class="event-list"></div></div><div class="event-detail-section"><h2>People you met</h2><div id="event-detail" aria-live="polite"></div></div></div>
+          <div class="connections-section"><div class="section-title-row"><div><p class="eyebrow">You both chose each other</p><h2>Connections to follow up</h2></div></div><div id="connections-list" class="connections-list"></div></div>
+        </section>
+
+        <section id="view-invitations" class="view" aria-labelledby="invitations-title" hidden>
+          <div class="view-heading"><div><p class="eyebrow">Make it happen</p><h1 id="invitations-title">Invitations</h1><p class="view-subtitle">Plans you’ve sent and plans coming your way.</p></div></div>
+          <div class="section-grid">
+            <div class="list-section"><h2>For you <span id="incoming-count" class="section-count"></span></h2><div id="incoming-list" class="stack-list"></div></div>
+            <div class="list-section"><h2>Sent by you <span id="outgoing-count" class="section-count"></span></h2><div id="outgoing-list" class="stack-list"></div></div>
+          </div>
+        </section>
+
+        <section id="view-messages" class="view" aria-labelledby="messages-title" hidden>
+          <div class="view-heading"><div><p class="eyebrow">Keep the plan going</p><h1 id="messages-title">Messages</h1><p class="view-subtitle">Chats open after an invitation is accepted.</p></div></div>
+          <div class="messages-layout">
+            <div class="conversation-column"><h2>Your chats</h2><div id="conversation-list" class="conversation-list"></div></div>
+            <div id="chat-panel" class="chat-panel"><div class="chat-empty"><span aria-hidden="true">◌</span><strong>Pick a conversation</strong><p>Your messages will appear here.</p></div></div>
+          </div>
+        </section>
+
+        <section id="view-profile" class="view" aria-labelledby="profile-title" hidden>
+          <div class="view-heading"><div><p class="eyebrow">Tell us about you</p><h1 id="profile-title">Your profile</h1><p class="view-subtitle">The guide uses your interests and free time to suggest a match.</p></div></div>
+          <div class="profile-layout">
+            <div class="guide-card">
+              <div class="guide-title"><span class="guide-avatar" aria-hidden="true">✳</span><div><strong>Match guide</strong><span>Getting to know you</span></div></div>
+              <div id="guide-messages" class="guide-messages" aria-live="polite"></div>
+              <form id="guide-form" class="guide-form">
+                <label for="guide-input">Your reply</label>
+                <div class="guide-compose"><input id="guide-input" type="text" maxlength="300" placeholder="Type a few interests, separated by commas"><button type="submit" aria-label="Send reply">↗</button></div>
+              </form>
+            </div>
+            <form id="profile-form" class="profile-form">
+              <div class="form-section"><div class="form-section-heading"><span>01</span><div><h2>Your interests</h2><p>Separate each one with a comma.</p></div></div>
+                <div class="field"><label for="hobbies-input">Hobbies and interests</label><textarea id="hobbies-input" rows="3" placeholder="Board games, photography, hiking"></textarea></div>
+                <div class="field"><label for="activities-input">Things you want to do with someone</label><textarea id="activities-input" rows="3" placeholder="Badminton, study together, visit the art museum"></textarea></div>
+              </div>
+              <div class="form-section"><div class="form-section-heading"><span>02</span><div><h2>Your free time</h2><p>Share times you’re open to meeting, rather than your whole schedule.</p></div></div>
+                <div class="calendar-heading"><h3>Choose times on the week</h3><span class="calendar-legend"><span aria-hidden="true"></span> Free time</span></div>
+                <p id="calendar-help" class="calendar-help">Drag up or down a day to add free time. Drag across green blocks to remove it. Tap a block for 30 minutes. The calendar shows 8 AM to 10 PM; use the fields below for earlier, later, or exact times.</p>
+                <div class="calendar-scroll" tabindex="0" aria-label="Scrollable weekly availability calendar"><div id="availability-calendar" class="availability-calendar" role="group" aria-label="Weekly free-time calendar" aria-describedby="calendar-help"></div></div>
+                <h3 class="exact-time-heading">Or enter an exact time</h3>
+                <div id="availability-list" class="availability-list" aria-live="polite"></div>
+                <div class="slot-fields"><div class="field"><label for="slot-day">Day</label><select id="slot-day"><option value="Monday">Monday</option><option value="Tuesday">Tuesday</option><option value="Wednesday">Wednesday</option><option value="Thursday">Thursday</option><option value="Friday">Friday</option><option value="Saturday">Saturday</option><option value="Sunday">Sunday</option></select></div><div class="field"><label for="slot-start">From</label><input id="slot-start" type="time" value="16:00"></div><div class="field"><label for="slot-end">Until</label><input id="slot-end" type="time" value="18:00"></div><button id="add-slot" class="button button-soft" type="button">Add time</button></div>
+              </div>
+              <p id="profile-error" class="field-error" role="alert" hidden></p>
+              <button id="save-profile" class="button button-primary" type="submit">Save and find a match <span aria-hidden="true">↗</span></button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
