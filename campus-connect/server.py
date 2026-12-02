@@ -137,6 +137,15 @@ def init_db(path: Path) -> None:
                 PRIMARY KEY (event_id, user_id)
             );
             CREATE INDEX IF NOT EXISTS event_attendees_user_idx ON event_attendees(user_id);
+            CREATE TABLE IF NOT EXISTS event_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+                sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                body TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS event_messages_event_idx
+                ON event_messages(event_id, id DESC);
             CREATE TABLE IF NOT EXISTS meet_selections (
                 event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
                 from_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -366,6 +375,14 @@ def meet_message_dict(row: sqlite3.Row) -> dict:
     return message
 
 
+def event_message_dict(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"], "conversation_id": f"event-{row['event_id']}",
+        "sender_id": row["sender_id"], "sender_name": row["sender_name"],
+        "body": row["body"], "created_at": row["created_at"],
+    }
+
+
 class CampusHandler(BaseHTTPRequestHandler):
     server_version = "CampusConnect/0.1"
     protocol_version = "HTTP/1.1"
@@ -537,9 +554,16 @@ class CampusHandler(BaseHTTPRequestHandler):
             plan_response_match = re.fullmatch(r"/api/plans/([1-9][0-9]*)/respond", path)
             if method == "POST" and plan_response_match:
                 return self._respond_to_plan(db, user, int(plan_response_match.group(1)))
-            messages_match = re.fullmatch(r"/api/conversations/((?:[1-9][0-9]*|meet-[1-9][0-9]*))/messages", path)
+            messages_match = re.fullmatch(r"/api/conversations/((?:[1-9][0-9]*|meet-[1-9][0-9]*|event-[1-9][0-9]*))/messages", path)
             if messages_match:
                 conversation_key = messages_match.group(1)
+                if conversation_key.startswith("event-"):
+                    event_id = int(conversation_key[6:])
+                    if method == "GET":
+                        return self._event_messages(db, user, event_id)
+                    if method == "POST":
+                        return self._send_event_message(db, user, event_id)
+                    raise ApiError(404, "Not found.")
                 if conversation_key.startswith("meet-"):
                     conversation_id = int(conversation_key[5:])
                     if method == "GET":
@@ -939,6 +963,21 @@ class CampusHandler(BaseHTTPRequestHandler):
             "suggestion": suggestion,
         }
 
+    def _event_group_conversation(self, db: sqlite3.Connection, event: sqlite3.Row) -> dict:
+        last = db.execute(
+            "SELECT m.*, u.name AS sender_name FROM event_messages m JOIN users u ON u.id = m.sender_id "
+            "WHERE m.event_id = ? ORDER BY m.id DESC LIMIT 1",
+            (event["id"],),
+        ).fetchone()
+        return {
+            "id": f"event-{event['id']}", "source": "event_group",
+            "title": event["name"], "event_name": event["name"],
+            "member_count": event["member_count"], "other_user": None,
+            "activity": None, "day": None, "start": None, "end": None,
+            "last_message": event_message_dict(last) if last else None,
+            "created_at": event["created_at"],
+        }
+
     def _conversations(self, db: sqlite3.Connection, user: sqlite3.Row) -> None:
         ids = db.execute(
             "SELECT id FROM conversations WHERE user_a_id = ? OR user_b_id = ? ORDER BY id DESC",
@@ -950,6 +989,14 @@ class CampusHandler(BaseHTTPRequestHandler):
             (user["id"], user["id"]),
         ).fetchall()
         conversations.extend(self._meet_conversation(db, row["id"], user["id"]) for row in meet_ids)
+        event_rows = db.execute(
+            "SELECT e.id, e.name, e.created_at, "
+            "(SELECT COUNT(*) FROM event_attendees members WHERE members.event_id = e.id) AS member_count "
+            "FROM events e JOIN event_attendees joined ON joined.event_id = e.id "
+            "WHERE joined.user_id = ? ORDER BY e.id DESC",
+            (user["id"],),
+        ).fetchall()
+        conversations.extend(self._event_group_conversation(db, row) for row in event_rows)
         conversations.sort(key=lambda item: (item["last_message"] or {}).get("created_at", item["created_at"]), reverse=True)
         pending_count = db.execute(
             "SELECT COUNT(*) FROM followup_plans WHERE to_user_id = ? AND status = 'pending'",
@@ -1098,6 +1145,29 @@ class CampusHandler(BaseHTTPRequestHandler):
             (cursor.lastrowid,),
         ).fetchone()
         self._json(201, {"message": meet_message_dict(row)})
+
+    def _event_messages(self, db: sqlite3.Connection, user: sqlite3.Row, event_id: int) -> None:
+        self._require_event_member(db, event_id, user["id"])
+        rows = db.execute(
+            "SELECT m.*, u.name AS sender_name FROM event_messages m JOIN users u ON u.id = m.sender_id "
+            "WHERE m.event_id = ? ORDER BY m.id DESC LIMIT 500",
+            (event_id,),
+        ).fetchall()
+        self._json(200, {"messages": [event_message_dict(row) for row in reversed(rows)]})
+
+    def _send_event_message(self, db: sqlite3.Connection, user: sqlite3.Row, event_id: int) -> None:
+        self._require_event_member(db, event_id, user["id"])
+        body = self._body()
+        text = clean_text(body.get("body"), "message", 2000, allow_newlines=True)
+        cursor = db.execute(
+            "INSERT INTO event_messages(event_id, sender_id, body, created_at) VALUES (?, ?, ?, ?)",
+            (event_id, user["id"], text, now_iso()),
+        )
+        row = db.execute(
+            "SELECT m.*, u.name AS sender_name FROM event_messages m JOIN users u ON u.id = m.sender_id WHERE m.id = ?",
+            (cursor.lastrowid,),
+        ).fetchone()
+        self._json(201, {"message": event_message_dict(row)})
 
     def _static(self, path: str) -> None:
         requested = unquote(path)

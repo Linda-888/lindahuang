@@ -469,6 +469,64 @@ class CampusConnectAPITest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(response["plan"]["status"], "accepted")
 
+    def test_event_members_share_group_chat_and_outsiders_cannot_access_it(self):
+        creator, creator_account = self.new_account("Nora")
+        joiner, joiner_account = self.new_account("Leo")
+        outsider, _ = self.new_account("Taylor")
+
+        status, created = creator.request("POST", "/api/events", {"name": "Campus chess night"})
+        self.assertEqual(status, 201)
+        event_id = created["event"]["id"]
+        conversation_id = f"event-{event_id}"
+
+        status, creator_chats = creator.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(chat["id"] == conversation_id for chat in creator_chats["conversations"]))
+
+        status, joined = joiner.request("POST", "/api/events/join", {"code": created["event"]["code"]})
+        self.assertIn(status, (200, 201))
+        self.assertEqual(joined["event"]["id"], event_id)
+        for browser in (creator, joiner):
+            status, listed = browser.request("GET", "/api/conversations")
+            self.assertEqual(status, 200)
+            group = next(chat for chat in listed["conversations"] if chat["id"] == conversation_id)
+            self.assertEqual(group["source"], "event_group")
+            self.assertEqual(group["event_name"], "Campus chess night")
+            self.assertEqual(group["member_count"], 2)
+
+        status, outsider_chats = outsider.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertFalse(any(chat["id"] == conversation_id for chat in outsider_chats["conversations"]))
+
+        status, sent = creator.request(
+            "POST", f"/api/conversations/{conversation_id}/messages", {"body": "Meet by the library?"}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(sent["message"]["conversation_id"], conversation_id)
+        self.assertEqual(sent["message"]["sender_id"], creator_account["id"])
+        self.assertEqual(sent["message"]["sender_name"], "Nora")
+
+        status, received = joiner.request("GET", f"/api/conversations/{conversation_id}/messages")
+        self.assertEqual(status, 200)
+        self.assertEqual(received["messages"][-1]["body"], "Meet by the library?")
+        self.assertEqual(received["messages"][-1]["sender_name"], "Nora")
+
+        status, replied = joiner.request(
+            "POST", f"/api/conversations/{conversation_id}/messages", {"body": "I can be there at six."}
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(replied["message"]["sender_id"], joiner_account["id"])
+        status, thread = creator.request("GET", f"/api/conversations/{conversation_id}/messages")
+        self.assertEqual(status, 200)
+        self.assertEqual([message["sender_name"] for message in thread["messages"]], ["Nora", "Leo"])
+
+        status, denied = outsider.request("GET", f"/api/conversations/{conversation_id}/messages")
+        self.assertIn(status, (403, 404), denied)
+        status, denied = outsider.request(
+            "POST", f"/api/conversations/{conversation_id}/messages", {"body": "Let me in"}
+        )
+        self.assertIn(status, (403, 404), denied)
+
 
 if __name__ == "__main__":
     unittest.main()

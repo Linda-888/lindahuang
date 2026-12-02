@@ -6,6 +6,8 @@ In the profile, students can drag on a weekly calendar, tap a 30-minute block, o
 
 Students can also reconnect after an event. Someone creates an event and shares its join code. Attendees can privately choose people they would like to meet again; a connection and chat appear only when both people choose each other.
 
+Every event also has a group chat in Messages. The creator can use it right away, and students who join with the code can see and send messages there.
+
 Once connected through an activity invitation or an event, either student can suggest a next activity and shared time. The other sees an alert in the site and can accept the plan.
 
 ## Run locally
@@ -36,6 +38,7 @@ Render's free service has an ephemeral filesystem. The hosted SQLite database in
 
 1. In the first account, create an event and copy its join code.
 2. In the second account, join the event with that code.
+   Both accounts can now open the event group chat in Messages.
 3. In the first account, choose **Meet again** for the second student. The second student sees no indication of that private choice.
 4. In the second account, choose **Meet again** for the first student. Both now see a connection and can chat. If their profiles share an activity and free time, the site suggests a plan for meeting again.
 
@@ -51,4 +54,4 @@ From the project folder, run:
 python3 -m unittest -v test_server.py
 ```
 
-The tests start an isolated server and temporary database. They cover matching, invitations, chat, event reconnection, follow-up plans, access control, and a case with no shared free time.
+The tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time.

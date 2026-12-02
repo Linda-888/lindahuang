@@ -665,7 +665,13 @@ function renderEventDetail() {
   heading.append(node('p', '', 'Share this code with people who were there so they can join this space.'));
   const code = node('div', 'event-code');
   code.append(node('span', '', 'Event code'), node('strong', '', detail.event.code));
-  heading.append(code);
+  const groupChat = node('button', 'button button-outline button-small', 'Open group chat ↗');
+  groupChat.type = 'button';
+  groupChat.setAttribute('aria-label', `Open group chat for ${detail.event.name}`);
+  groupChat.addEventListener('click', () => openConversation(`event-${detail.event.id}`));
+  const tools = node('div', 'event-detail-actions');
+  tools.append(code, groupChat);
+  heading.append(tools);
   card.append(heading);
   const attendees = node('div', 'attendee-list');
   const others = detail.attendees.filter((person) => person.id !== state.me.id);
@@ -753,7 +759,7 @@ async function createEvent(event) {
     byId('event-name').value = '';
     state.activeEventId = data.event.id;
     notice('Event space created. Share its code with people who were there.');
-    await loadEvents();
+    await Promise.all([loadEvents(), loadConversations()]);
   } catch (error) {
     notice(messageText(error), true);
   } finally {
@@ -772,7 +778,7 @@ async function joinEvent(event) {
     byId('event-code').value = '';
     state.activeEventId = data.event.id;
     notice(`Joined ${data.event.name}.`);
-    await loadEvents();
+    await Promise.all([loadEvents(), loadConversations()]);
   } catch (error) {
     notice(messageText(error), true);
   } finally {
@@ -869,7 +875,8 @@ async function loadConversations() {
   renderConversationList();
   if (state.view === 'messages') {
     await loadMessages();
-    await loadPlans();
+    const active = state.conversations.find((item) => item.id === state.activeConversationId);
+    if (active?.source !== 'event_group') await loadPlans();
   }
 }
 
@@ -890,14 +897,23 @@ function renderConversationList() {
   const list = byId('conversation-list');
   list.replaceChildren();
   if (!state.conversations.length) {
-    list.append(node('div', 'small-empty', 'No chats yet. A chat opens after an invitation is accepted or you both choose to meet again.'));
+    list.append(node('div', 'small-empty', 'No chats yet. Join an event, accept an invitation, or connect after meeting someone to start one.'));
     return;
   }
   for (const conversation of state.conversations) {
     const item = node('button', `conversation-item${conversation.id === state.activeConversationId ? ' is-active' : ''}`);
     item.type = 'button';
-    item.append(node('strong', '', conversation.other_user.name));
-    item.append(node('span', '', conversation.last_message?.body || (conversation.source === 'meet_again' ? `Met at ${conversation.event_name}` : conversation.activity)));
+    if (conversation.source === 'event_group') {
+      const title = conversation.title || conversation.event_name;
+      const people = conversation.member_count === 1 ? '1 person' : `${conversation.member_count} people`;
+      item.append(node('strong', '', title));
+      item.append(node('span', 'group-meta', `Group · ${people}`));
+      if (conversation.last_message?.body) item.append(node('span', '', conversation.last_message.body));
+      item.setAttribute('aria-label', `${title}, group chat with ${people}`);
+    } else {
+      item.append(node('strong', '', conversation.other_user.name));
+      item.append(node('span', '', conversation.last_message?.body || (conversation.source === 'meet_again' ? `Met at ${conversation.event_name}` : conversation.activity)));
+    }
     item.addEventListener('click', () => {
       state.activeConversationId = conversation.id;
       state.lastMessagesKey = '';
@@ -907,7 +923,7 @@ function renderConversationList() {
       state.planDraft = null;
       state.lastPlansKey = '';
       renderConversationList();
-      loadMessages().then(() => loadPlans()).catch((error) => notice(messageText(error), true));
+      loadMessages().then(() => conversation.source === 'event_group' ? undefined : loadPlans()).catch((error) => notice(messageText(error), true));
     });
     list.append(item);
   }
@@ -927,11 +943,12 @@ function openConversation(id) {
 async function loadPlans() {
   const id = state.activeConversationId;
   if (id === null) return;
+  const conversation = state.conversations.find((item) => item.id === id);
+  if (conversation?.source === 'event_group') return;
   const data = await request(`/api/conversations/${encodeURIComponent(id)}/plans`);
   if (state.activeConversationId !== id) return;
   state.plans = data.plans;
   state.plansConversationId = id;
-  const conversation = state.conversations.find((item) => item.id === id);
   const key = JSON.stringify({
     suggestion: conversation?.suggestion || null,
     plans: data.plans.map((plan) => [plan.id, plan.status, plan.responded_at]),
@@ -1118,7 +1135,8 @@ async function loadMessages() {
     return;
   }
   const data = await request(`/api/conversations/${conversation.id}/messages`);
-  const key = `${conversation.id}:${data.messages.map((item) => item.id).join(',')}`;
+  const groupDetails = conversation.source === 'event_group' ? `:${conversation.title}:${conversation.member_count}` : '';
+  const key = `${conversation.id}${groupDetails}:${data.messages.map((item) => item.id).join(',')}`;
   if (key === state.lastMessagesKey) return;
   state.lastMessagesKey = key;
   renderMessages(conversation, data.messages);
@@ -1127,24 +1145,31 @@ async function loadMessages() {
 function renderMessages(conversation, messages) {
   const panel = byId('chat-panel');
   panel.replaceChildren();
+  const group = conversation.source === 'event_group';
   const header = node('div', 'chat-header');
-  header.append(node('strong', '', conversation.other_user.name));
-  if (conversation.source === 'meet_again') {
+  header.append(node('strong', '', group ? (conversation.title || conversation.event_name) : conversation.other_user.name));
+  if (group) {
+    const people = conversation.member_count === 1 ? '1 person' : `${conversation.member_count} people`;
+    header.append(node('span', '', `Group · ${people}`));
+  } else if (conversation.source === 'meet_again') {
     const plan = conversation.day ? ` · ${conversation.activity} · ${formatSlot(conversation)}` : '';
     header.append(node('span', '', `Met at ${conversation.event_name}${plan}`));
   } else {
     header.append(node('span', '', `${conversation.activity} · ${formatSlot(conversation)}`));
   }
   panel.append(header);
-  const planPanel = node('section', 'plan-panel');
-  planPanel.id = 'plan-panel';
-  planPanel.setAttribute('aria-label', 'Plans in this chat');
-  panel.append(planPanel);
+  if (!group) {
+    const planPanel = node('section', 'plan-panel');
+    planPanel.id = 'plan-panel';
+    planPanel.setAttribute('aria-label', 'Plans in this chat');
+    panel.append(planPanel);
+  }
   const scroll = node('div', 'message-scroll');
-  if (!messages.length) scroll.append(node('div', 'small-empty', 'Say hello and make a plan together.'));
+  if (!messages.length) scroll.append(node('div', 'small-empty', group ? 'Say hello to the group.' : 'Say hello and make a plan together.'));
   for (const message of messages) {
     const mine = message.sender_id === state.me.id;
     const bubble = node('div', `message-bubble${mine ? ' is-mine' : ''}`);
+    if (group) bubble.append(node('strong', 'message-sender', mine ? 'You' : (message.sender_name || 'Member')));
     bubble.append(node('span', '', message.body));
     const timestamp = message.created_at ? new Date(message.created_at) : null;
     if (timestamp && !Number.isNaN(timestamp.valueOf())) bubble.append(node('small', '', timestamp.toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })));
@@ -1156,8 +1181,8 @@ function renderMessages(conversation, messages) {
   input.type = 'text';
   input.maxLength = 2000;
   input.required = true;
-  input.placeholder = `Message ${firstName(conversation.other_user.name)}…`;
-  input.setAttribute('aria-label', `Message ${conversation.other_user.name}`);
+  input.placeholder = group ? 'Message the group…' : `Message ${firstName(conversation.other_user.name)}…`;
+  input.setAttribute('aria-label', group ? `Message the ${conversation.title || conversation.event_name} group` : `Message ${conversation.other_user.name}`);
   input.value = state.chatDrafts.get(conversation.id) || '';
   input.addEventListener('input', () => state.chatDrafts.set(conversation.id, input.value));
   const send = node('button', 'button button-primary button-small', 'Send');
@@ -1181,7 +1206,7 @@ function renderMessages(conversation, messages) {
     }
   });
   panel.append(form);
-  renderPlanPanel();
+  if (!group) renderPlanPanel();
   scroll.scrollTop = scroll.scrollHeight;
 }
 
