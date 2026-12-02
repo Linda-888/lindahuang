@@ -343,6 +343,132 @@ class CampusConnectAPITest(unittest.TestCase):
         )
         self.assertIn(status, (403, 404), denied)
 
+    def test_connected_students_can_propose_and_accept_another_activity(self):
+        alex, alex_account = self.new_account("Alex")
+        sam, sam_account = self.new_account("Sam")
+        outsider, _ = self.new_account("Taylor")
+        for browser, start, end in (
+            (alex, "09:00", "11:00"),
+            (sam, "10:00", "12:00"),
+        ):
+            status, _ = browser.request(
+                "PATCH",
+                "/api/profile",
+                {
+                    "hobbies": [],
+                    "activities": ["pickleball"],
+                    "availability": [{"day": "Wednesday", "start": start, "end": end}],
+                },
+            )
+            self.assertEqual(status, 200)
+
+        status, invited = alex.request(
+            "POST",
+            "/api/invitations",
+            {
+                "to_user_id": sam_account["id"],
+                "activity": "pickleball",
+                "day": "Wednesday",
+                "start": "10:00",
+                "end": "11:00",
+            },
+        )
+        self.assertEqual(status, 201)
+        status, accepted = sam.request(
+            "POST", f"/api/invitations/{invited['invitation']['id']}/respond", {"accept": True}
+        )
+        self.assertEqual(status, 200)
+        conversation_id = accepted["conversation"]["id"]
+
+        status, proposed = alex.request(
+            "POST",
+            f"/api/conversations/{conversation_id}/plans",
+            {"activity": "Pickleball", "day": "Wednesday", "start": "10:00", "end": "11:00"},
+        )
+        self.assertEqual(status, 201)
+        plan = proposed["plan"]
+        self.assertEqual(plan["conversation_id"], conversation_id)
+        self.assertEqual(plan["from_user_id"], alex_account["id"])
+        self.assertEqual(plan["to_user_id"], sam_account["id"])
+        self.assertEqual(plan["status"], "pending")
+
+        status, sender_conversations = alex.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertEqual(sender_conversations["pending_plan_count"], 0)
+        status, recipient_conversations = sam.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertEqual(recipient_conversations["pending_plan_count"], 1)
+        status, listed = sam.request("GET", f"/api/conversations/{conversation_id}/plans")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(item["id"] == plan["id"] for item in listed["plans"]))
+
+        status, denied = alex.request("POST", f"/api/plans/{plan['id']}/respond", {"accept": True})
+        self.assertIn(status, (403, 404), denied)
+        status, denied = outsider.request("POST", f"/api/plans/{plan['id']}/respond", {"accept": True})
+        self.assertIn(status, (403, 404), denied)
+
+        status, response = sam.request("POST", f"/api/plans/{plan['id']}/respond", {"accept": True})
+        self.assertEqual(status, 200)
+        self.assertEqual(response["plan"]["status"], "accepted")
+        status, updated = alex.request("GET", f"/api/conversations/{conversation_id}/plans")
+        self.assertEqual(status, 200)
+        self.assertEqual(updated["plans"][0]["status"], "accepted")
+        status, recipient_conversations = sam.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertEqual(recipient_conversations["pending_plan_count"], 0)
+
+    def test_mutual_event_connection_can_plan_again(self):
+        alex, alex_account = self.new_account("Alex")
+        sam, sam_account = self.new_account("Sam")
+        for browser, start, end in (
+            (alex, "14:00", "16:00"),
+            (sam, "15:00", "17:00"),
+        ):
+            status, _ = browser.request(
+                "PATCH",
+                "/api/profile",
+                {
+                    "hobbies": ["photowalk"],
+                    "activities": [],
+                    "availability": [{"day": "Saturday", "start": start, "end": end}],
+                },
+            )
+            self.assertEqual(status, 200)
+
+        status, created = alex.request("POST", "/api/events", {"name": "Photo walk"})
+        self.assertEqual(status, 201)
+        event_id = created["event"]["id"]
+        status, _ = sam.request("POST", "/api/events/join", {"code": created["event"]["code"]})
+        self.assertIn(status, (200, 201))
+        status, first_choice = alex.request(
+            "POST", f"/api/events/{event_id}/meet-again", {"to_user_id": sam_account["id"]}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(first_choice["status"], "waiting")
+        status, mutual = sam.request(
+            "POST", f"/api/events/{event_id}/meet-again", {"to_user_id": alex_account["id"]}
+        )
+        self.assertEqual(status, 200)
+        conversation_id = mutual["connection"]["conversation_id"]
+        self.assertTrue(conversation_id.startswith("meet-"))
+
+        status, proposed = sam.request(
+            "POST",
+            f"/api/conversations/{conversation_id}/plans",
+            {"activity": "photowalk", "day": "Saturday", "start": "15:00", "end": "16:00"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(proposed["plan"]["conversation_id"], conversation_id)
+        self.assertEqual(proposed["plan"]["status"], "pending")
+        status, alerts = alex.request("GET", "/api/conversations")
+        self.assertEqual(status, 200)
+        self.assertEqual(alerts["pending_plan_count"], 1)
+        status, response = alex.request(
+            "POST", f"/api/plans/{proposed['plan']['id']}/respond", {"accept": True}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(response["plan"]["status"], "accepted")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -165,6 +165,39 @@ def init_db(path: Path) -> None:
             );
             CREATE INDEX IF NOT EXISTS meet_messages_conversation_idx
                 ON meet_messages(conversation_id, id DESC);
+            CREATE TABLE IF NOT EXISTS followup_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id INTEGER REFERENCES conversations(id) ON DELETE CASCADE,
+                meet_conversation_id INTEGER REFERENCES meet_conversations(id) ON DELETE CASCADE,
+                from_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                to_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                activity TEXT NOT NULL,
+                activity_key TEXT NOT NULL,
+                day TEXT NOT NULL,
+                start TEXT NOT NULL,
+                end TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (status IN ('pending', 'accepted', 'declined')),
+                created_at TEXT NOT NULL,
+                responded_at TEXT,
+                CHECK (from_user_id <> to_user_id),
+                CHECK (
+                    (conversation_id IS NOT NULL AND meet_conversation_id IS NULL) OR
+                    (conversation_id IS NULL AND meet_conversation_id IS NOT NULL)
+                )
+            );
+            CREATE INDEX IF NOT EXISTS followup_plans_to_idx
+                ON followup_plans(to_user_id, status);
+            CREATE INDEX IF NOT EXISTS followup_plans_conversation_idx
+                ON followup_plans(conversation_id, id DESC);
+            CREATE INDEX IF NOT EXISTS followup_plans_meet_idx
+                ON followup_plans(meet_conversation_id, id DESC);
+            CREATE UNIQUE INDEX IF NOT EXISTS followup_pending_conversation_unique
+                ON followup_plans(conversation_id, activity_key, day, start, end)
+                WHERE status = 'pending' AND conversation_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS followup_pending_meet_unique
+                ON followup_plans(meet_conversation_id, activity_key, day, start, end)
+                WHERE status = 'pending' AND meet_conversation_id IS NOT NULL;
             """
         )
 
@@ -306,6 +339,14 @@ def best_overlap(first: list[dict], second: list[dict]) -> dict | None:
                 best_key = key
                 best = {"day": one["day"], "start": start, "end": end}
     return best
+
+
+def activity_suggestion(first: dict, second: dict) -> dict | None:
+    hobbies, activities = shared_interests(first, second)
+    overlap = best_overlap(first["availability"], second["availability"])
+    if not overlap or not (activities or hobbies):
+        return None
+    return {"activity": (activities or hobbies)[0], "overlap": overlap}
 
 
 def invitation_dict(row: sqlite3.Row) -> dict:
@@ -486,6 +527,16 @@ class CampusHandler(BaseHTTPRequestHandler):
                 return self._respond(db, user, int(response_match.group(1)))
             if method == "GET" and path == "/api/conversations":
                 return self._conversations(db, user)
+            plans_match = re.fullmatch(r"/api/conversations/((?:[1-9][0-9]*|meet-[1-9][0-9]*))/plans", path)
+            if plans_match:
+                conversation_key = plans_match.group(1)
+                if method == "GET":
+                    return self._plans(db, user, conversation_key)
+                if method == "POST":
+                    return self._propose_plan(db, user, conversation_key)
+            plan_response_match = re.fullmatch(r"/api/plans/([1-9][0-9]*)/respond", path)
+            if method == "POST" and plan_response_match:
+                return self._respond_to_plan(db, user, int(plan_response_match.group(1)))
             messages_match = re.fullmatch(r"/api/conversations/((?:[1-9][0-9]*|meet-[1-9][0-9]*))/messages", path)
             if messages_match:
                 conversation_key = messages_match.group(1)
@@ -718,6 +769,11 @@ class CampusHandler(BaseHTTPRequestHandler):
             "connection": self._meet_connection(db, conversation["id"], user["id"]),
         })
 
+    def _suggestion_for_users(self, db: sqlite3.Connection, first_id: int, second_id: int) -> dict | None:
+        first = db.execute("SELECT * FROM users WHERE id = ?", (first_id,)).fetchone()
+        second = db.execute("SELECT * FROM users WHERE id = ?", (second_id,)).fetchone()
+        return activity_suggestion(public_user(first), public_user(second))
+
     def _meet_connection(self, db: sqlite3.Connection, conversation_id: int, user_id: int) -> dict | None:
         row = db.execute(
             "SELECT c.id, c.created_at, e.id AS event_id, e.name AS event_name, "
@@ -730,12 +786,7 @@ class CampusHandler(BaseHTTPRequestHandler):
         ).fetchone()
         if row is None:
             return None
-        first = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        second = db.execute("SELECT * FROM users WHERE id = ?", (row["other_id"],)).fetchone()
-        first_profile, second_profile = public_user(first), public_user(second)
-        hobbies, activities = shared_interests(first_profile, second_profile)
-        overlap = best_overlap(first_profile["availability"], second_profile["availability"])
-        suggestion = {"activity": (activities or hobbies)[0], "overlap": overlap} if (activities or hobbies) and overlap else None
+        suggestion = self._suggestion_for_users(db, user_id, row["other_id"])
         return {
             "id": row["id"],
             "other_user": {"id": row["other_id"], "name": row["other_name"]},
@@ -861,6 +912,7 @@ class CampusHandler(BaseHTTPRequestHandler):
             "activity": row["activity"], "day": row["day"], "start": row["start"], "end": row["end"],
             "last_message": message_dict(last) if last else None, "created_at": row["created_at"],
             "source": "activity", "event_name": None,
+            "suggestion": self._suggestion_for_users(db, user_id, row["other_id"]),
         }
 
     def _meet_conversation(self, db: sqlite3.Connection, conversation_id: int, user_id: int) -> dict | None:
@@ -884,6 +936,7 @@ class CampusHandler(BaseHTTPRequestHandler):
             "last_message": meet_message_dict(last) if last else None,
             "created_at": connection["created_at"],
             "source": "meet_again", "event_name": connection["event"]["name"],
+            "suggestion": suggestion,
         }
 
     def _conversations(self, db: sqlite3.Connection, user: sqlite3.Row) -> None:
@@ -898,7 +951,99 @@ class CampusHandler(BaseHTTPRequestHandler):
         ).fetchall()
         conversations.extend(self._meet_conversation(db, row["id"], user["id"]) for row in meet_ids)
         conversations.sort(key=lambda item: (item["last_message"] or {}).get("created_at", item["created_at"]), reverse=True)
-        self._json(200, {"conversations": conversations})
+        pending_count = db.execute(
+            "SELECT COUNT(*) FROM followup_plans WHERE to_user_id = ? AND status = 'pending'",
+            (user["id"],),
+        ).fetchone()[0]
+        self._json(200, {"conversations": conversations, "pending_plan_count": pending_count})
+
+    def _plan_conversation(self, db: sqlite3.Connection, user_id: int, key: str) -> tuple[str, int, int]:
+        is_meet = key.startswith("meet-")
+        table = "meet_conversations" if is_meet else "conversations"
+        conversation_id = int(key[5:]) if is_meet else int(key)
+        row = db.execute(
+            f"SELECT user_a_id, user_b_id FROM {table} WHERE id = ?",
+            (conversation_id,),
+        ).fetchone()
+        if row is None or user_id not in (row["user_a_id"], row["user_b_id"]):
+            raise ApiError(404, "Conversation not found.")
+        other_id = row["user_b_id"] if user_id == row["user_a_id"] else row["user_a_id"]
+        return ("meet_conversation_id" if is_meet else "conversation_id", conversation_id, other_id)
+
+    def _plan_object(self, row: sqlite3.Row) -> dict:
+        conversation_key = row["conversation_id"] if row["conversation_id"] is not None else f"meet-{row['meet_conversation_id']}"
+        return {
+            "id": row["id"], "conversation_id": conversation_key,
+            "from_user_id": row["from_user_id"], "to_user_id": row["to_user_id"],
+            "activity": row["activity"], "day": row["day"], "start": row["start"], "end": row["end"],
+            "status": row["status"], "created_at": row["created_at"], "responded_at": row["responded_at"],
+        }
+
+    def _plans(self, db: sqlite3.Connection, user: sqlite3.Row, key: str) -> None:
+        column, conversation_id, _ = self._plan_conversation(db, user["id"], key)
+        rows = db.execute(
+            f"SELECT * FROM followup_plans WHERE {column} = ? ORDER BY id DESC",
+            (conversation_id,),
+        ).fetchall()
+        self._json(200, {"plans": [self._plan_object(row) for row in rows]})
+
+    def _propose_plan(self, db: sqlite3.Connection, user: sqlite3.Row, key: str) -> None:
+        body = self._body()
+        column, conversation_id, other_id = self._plan_conversation(db, user["id"], key)
+        activity = clean_text(body.get("activity"), "activity", 60)
+        day = clean_day(body.get("day"))
+        start = clean_time(body.get("start"), "start")
+        end = clean_time(body.get("end"), "end", allow_24=True)
+        if minutes(start) >= minutes(end):
+            raise ApiError(400, "end must be after start.")
+        other_row = db.execute("SELECT * FROM users WHERE id = ?", (other_id,)).fetchone()
+        first_profile, second_profile = public_user(user), public_user(other_row)
+        hobbies, activities = shared_interests(first_profile, second_profile)
+        activity_key = activity.casefold()
+        if activity_key not in {item.casefold() for item in hobbies + activities}:
+            raise ApiError(400, "Choose an interest you both share.")
+        proposed_slot = {"day": day, "start": start, "end": end}
+        if (
+            best_overlap([proposed_slot], first_profile["availability"]) != proposed_slot
+            or best_overlap([proposed_slot], second_profile["availability"]) != proposed_slot
+        ):
+            raise ApiError(400, "Choose a time when you are both available.")
+        duplicate = db.execute(
+            f"SELECT 1 FROM followup_plans WHERE {column} = ? AND activity_key = ? "
+            "AND day = ? AND start = ? AND end = ? AND status = 'pending'",
+            (conversation_id, activity_key, day, start, end),
+        ).fetchone()
+        if duplicate:
+            raise ApiError(409, "That plan is already pending.")
+        values = (
+            conversation_id, user["id"], other_id, activity, activity_key,
+            day, start, end, now_iso(),
+        )
+        cursor = db.execute(
+            f"INSERT INTO followup_plans({column}, from_user_id, to_user_id, activity, activity_key, "
+            "day, start, end, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            values,
+        )
+        row = db.execute("SELECT * FROM followup_plans WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        self._json(201, {"plan": self._plan_object(row)})
+
+    def _respond_to_plan(self, db: sqlite3.Connection, user: sqlite3.Row, plan_id: int) -> None:
+        body = self._body()
+        accept = body.get("accept")
+        if type(accept) is not bool:
+            raise ApiError(400, "accept must be true or false.")
+        db.execute("BEGIN IMMEDIATE")
+        plan = db.execute("SELECT * FROM followup_plans WHERE id = ?", (plan_id,)).fetchone()
+        if plan is None or plan["to_user_id"] != user["id"]:
+            raise ApiError(404, "Plan not found.")
+        if plan["status"] != "pending":
+            raise ApiError(409, "That plan has already been answered.")
+        db.execute(
+            "UPDATE followup_plans SET status = ?, responded_at = ? WHERE id = ?",
+            ("accepted" if accept else "declined", now_iso(), plan_id),
+        )
+        updated = db.execute("SELECT * FROM followup_plans WHERE id = ?", (plan_id,)).fetchone()
+        self._json(200, {"plan": self._plan_object(updated)})
 
     def _require_conversation(self, db: sqlite3.Connection, user_id: int, conversation_id: int) -> None:
         if self._conversation(db, conversation_id, user_id) is None:

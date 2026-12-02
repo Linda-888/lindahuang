@@ -21,6 +21,14 @@ const state = {
   conversations: [],
   activeConversationId: null,
   lastMessagesKey: '',
+  plans: [],
+  plansConversationId: null,
+  planFormOpen: false,
+  planDraft: null,
+  lastPlansKey: '',
+  pendingPlanCount: 0,
+  planCountKnown: false,
+  chatDrafts: new Map(),
   guideStep: 0,
 };
 
@@ -119,6 +127,16 @@ function showSignedOut() {
   state.me = null;
   state.match = null;
   state.activeConversationId = null;
+  state.plans = [];
+  state.plansConversationId = null;
+  state.planDraft = null;
+  state.lastPlansKey = '';
+  state.pendingPlanCount = 0;
+  state.planCountKnown = false;
+  state.chatDrafts.clear();
+  byId('plan-count').hidden = true;
+  byId('plan-count').textContent = '';
+  byId('messages-nav').setAttribute('aria-label', 'Messages');
   byId('auth-screen').hidden = false;
   byId('app-screen').hidden = true;
   byId('account-actions').hidden = true;
@@ -537,7 +555,7 @@ function renderMatch() {
     existingActions.append(statusChip(existing.status));
     if (existing.status === 'pending') existingActions.append(node('span', 'form-note', 'Waiting for their reply. You can see the invitation under Invitations.'));
     if (existing.status === 'accepted' && existing.conversation_id) {
-      const chat = node('button', 'button button-primary', 'Open chat ↗');
+      const chat = node('button', 'button button-primary', 'Chat / plan again ↗');
       chat.type = 'button';
       chat.addEventListener('click', () => openConversation(existing.conversation_id));
       existingActions.append(chat);
@@ -716,7 +734,7 @@ function renderConnections() {
     } else {
       card.append(node('p', '', 'You both want to meet again. Say hello and make a plan together.'));
     }
-    const chat = node('button', 'button button-primary button-small', 'Open chat ↗');
+    const chat = node('button', 'button button-primary button-small', 'Chat / plan again ↗');
     chat.type = 'button';
     chat.addEventListener('click', () => openConversation(connection.conversation_id));
     card.append(chat);
@@ -812,7 +830,7 @@ function inviteCard(invitation, incoming) {
     actions.append(accept, decline);
   }
   if (invitation.status === 'accepted' && invitation.conversation_id) {
-    const open = node('button', 'button button-outline button-small', 'Open chat ↗');
+    const open = node('button', 'button button-outline button-small', 'Chat / plan again ↗');
     open.type = 'button';
     open.addEventListener('click', () => openConversation(invitation.conversation_id));
     actions.append(open);
@@ -838,19 +856,41 @@ async function loadConversations() {
   if (!state.me) return;
   const data = await request('/api/conversations');
   state.conversations = data.conversations;
+  updatePlanBadge(data.pending_plan_count || 0);
   if (!state.conversations.some((item) => item.id === state.activeConversationId)) {
     state.activeConversationId = state.conversations[0]?.id || null;
     state.lastMessagesKey = '';
+    state.plans = [];
+    state.plansConversationId = null;
+    state.planFormOpen = false;
+    state.planDraft = null;
+    state.lastPlansKey = '';
   }
   renderConversationList();
-  if (state.view === 'messages') await loadMessages();
+  if (state.view === 'messages') {
+    await loadMessages();
+    await loadPlans();
+  }
+}
+
+function updatePlanBadge(count) {
+  const next = Math.max(0, Number(count) || 0);
+  if (state.planCountKnown && next > state.pendingPlanCount) {
+    notice(next === 1 ? 'You have a new plan to answer in Messages.' : `You have ${next} plans to answer in Messages.`);
+  }
+  state.pendingPlanCount = next;
+  state.planCountKnown = true;
+  const badge = byId('plan-count');
+  badge.hidden = next === 0;
+  badge.textContent = String(next);
+  byId('messages-nav').setAttribute('aria-label', next ? `Messages, ${next} plans to answer` : 'Messages');
 }
 
 function renderConversationList() {
   const list = byId('conversation-list');
   list.replaceChildren();
   if (!state.conversations.length) {
-    list.append(node('div', 'small-empty', 'No chats yet. A chat opens after an invitation is accepted.'));
+    list.append(node('div', 'small-empty', 'No chats yet. A chat opens after an invitation is accepted or you both choose to meet again.'));
     return;
   }
   for (const conversation of state.conversations) {
@@ -861,8 +901,13 @@ function renderConversationList() {
     item.addEventListener('click', () => {
       state.activeConversationId = conversation.id;
       state.lastMessagesKey = '';
+      state.plans = [];
+      state.plansConversationId = null;
+      state.planFormOpen = false;
+      state.planDraft = null;
+      state.lastPlansKey = '';
       renderConversationList();
-      loadMessages().catch((error) => notice(messageText(error), true));
+      loadMessages().then(() => loadPlans()).catch((error) => notice(messageText(error), true));
     });
     list.append(item);
   }
@@ -871,7 +916,195 @@ function renderConversationList() {
 function openConversation(id) {
   state.activeConversationId = id;
   state.lastMessagesKey = '';
+  state.plans = [];
+  state.plansConversationId = null;
+  state.planFormOpen = false;
+  state.planDraft = null;
+  state.lastPlansKey = '';
   showView('messages');
+}
+
+async function loadPlans() {
+  const id = state.activeConversationId;
+  if (id === null) return;
+  const data = await request(`/api/conversations/${encodeURIComponent(id)}/plans`);
+  if (state.activeConversationId !== id) return;
+  state.plans = data.plans;
+  state.plansConversationId = id;
+  const conversation = state.conversations.find((item) => item.id === id);
+  const key = JSON.stringify({
+    suggestion: conversation?.suggestion || null,
+    plans: data.plans.map((plan) => [plan.id, plan.status, plan.responded_at]),
+  });
+  if (key !== state.lastPlansKey || !byId('plan-panel')) {
+    state.lastPlansKey = key;
+    renderPlanPanel();
+  }
+}
+
+function renderPlanPanel() {
+  const panel = byId('plan-panel');
+  if (!panel) return;
+  panel.replaceChildren();
+  const conversation = state.conversations.find((item) => item.id === state.activeConversationId);
+  if (!conversation) return;
+  const top = node('div', 'plan-panel-top');
+  const heading = node('div');
+  heading.append(node('h3', '', 'Make another plan'));
+  const suggestion = conversation.suggestion;
+  heading.append(node('p', '', suggestion
+    ? `You both enjoy ${suggestion.activity} and are free ${formatSlot(suggestion.overlap)}.`
+    : 'There is no shared interest and free time yet. You can still chat below.'));
+  top.append(heading);
+  const toggle = node('button', 'button button-soft button-small', 'Plan again');
+  toggle.type = 'button';
+  toggle.disabled = !suggestion;
+  toggle.setAttribute('aria-expanded', String(state.planFormOpen));
+  if (!suggestion) toggle.title = 'Both people need a shared interest and free time in their profiles.';
+  toggle.addEventListener('click', () => {
+    state.planFormOpen = !state.planFormOpen;
+    if (state.planFormOpen && !state.planDraft) {
+      state.planDraft = {
+        activity: suggestion.activity,
+        day: suggestion.overlap.day,
+        start: suggestion.overlap.start,
+        end: suggestion.overlap.end,
+      };
+    }
+    renderPlanPanel();
+    if (state.planFormOpen) byId('plan-activity')?.focus();
+  });
+  top.append(toggle);
+  panel.append(top);
+  if (state.planFormOpen && suggestion) panel.append(buildPlanForm(conversation));
+  if (state.plansConversationId !== conversation.id || !state.plans.length) return;
+  const history = node('div', 'plan-history');
+  history.append(node('h4', '', 'Plans in this chat'));
+  for (const plan of state.plans) history.append(buildPlanCard(plan, conversation));
+  panel.append(history);
+}
+
+function buildPlanForm(conversation) {
+  const form = node('form', 'plan-form');
+  const intro = node('p', 'form-note', 'Suggest something you both enjoy at a time you are both free.');
+  form.append(intro);
+  const activityField = node('div', 'field');
+  const activityLabel = node('label', '', 'Activity');
+  activityLabel.htmlFor = 'plan-activity';
+  const activityInput = node('input');
+  activityInput.id = 'plan-activity';
+  activityInput.type = 'text';
+  activityInput.maxLength = 60;
+  activityInput.required = true;
+  activityInput.value = state.planDraft?.activity || '';
+  activityField.append(activityLabel, activityInput);
+  form.append(activityField);
+  const times = node('div', 'plan-time-fields');
+  const dayField = node('div', 'field');
+  const dayLabel = node('label', '', 'Day');
+  dayLabel.htmlFor = 'plan-day';
+  const dayInput = node('select');
+  dayInput.id = 'plan-day';
+  for (const day of DAY_ORDER) {
+    const option = node('option', '', day);
+    option.value = day;
+    dayInput.append(option);
+  }
+  dayInput.value = state.planDraft?.day || DAY_ORDER[0];
+  dayField.append(dayLabel, dayInput);
+  const startField = node('div', 'field');
+  const startLabel = node('label', '', 'From');
+  startLabel.htmlFor = 'plan-start';
+  const startInput = node('input');
+  startInput.id = 'plan-start';
+  startInput.type = 'time';
+  startInput.required = true;
+  startInput.value = state.planDraft?.start || '';
+  startField.append(startLabel, startInput);
+  const endField = node('div', 'field');
+  const endLabel = node('label', '', 'Until');
+  endLabel.htmlFor = 'plan-end';
+  const endInput = node('input');
+  endInput.id = 'plan-end';
+  endInput.type = 'time';
+  endInput.required = true;
+  endInput.value = state.planDraft?.end || '';
+  endField.append(endLabel, endInput);
+  times.append(dayField, startField, endField);
+  form.append(times);
+  const error = node('p', 'field-error');
+  error.hidden = true;
+  error.setAttribute('role', 'alert');
+  const send = node('button', 'button button-primary button-small', `Send plan to ${firstName(conversation.other_user.name)}`);
+  send.type = 'submit';
+  form.append(error, send);
+  const rememberDraft = () => {
+    state.planDraft = { activity: activityInput.value, day: dayInput.value, start: startInput.value, end: endInput.value };
+  };
+  for (const input of [activityInput, dayInput, startInput, endInput]) input.addEventListener('input', rememberDraft);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    rememberDraft();
+    if (startInput.value >= endInput.value) {
+      error.textContent = 'Choose an end time after the start time.';
+      error.hidden = false;
+      return;
+    }
+    send.disabled = true;
+    try {
+      await request(`/api/conversations/${encodeURIComponent(conversation.id)}/plans`, 'POST', {
+        activity: activityInput.value.trim(), day: dayInput.value,
+        start: startInput.value, end: endInput.value,
+      });
+      state.planFormOpen = false;
+      state.planDraft = null;
+      state.lastPlansKey = '';
+      notice(`Plan sent to ${firstName(conversation.other_user.name)}.`);
+      await loadConversations();
+    } catch (failure) {
+      error.textContent = messageText(failure);
+      error.hidden = false;
+      send.disabled = false;
+    }
+  });
+  return form;
+}
+
+function buildPlanCard(plan, conversation) {
+  const incoming = plan.to_user_id === state.me.id;
+  const card = node('div', 'plan-card');
+  const head = node('div', 'plan-card-head');
+  head.append(node('strong', '', incoming ? `${firstName(conversation.other_user.name)} suggested ${plan.activity}` : `You suggested ${plan.activity}`));
+  head.append(statusChip(plan.status));
+  card.append(head);
+  card.append(node('p', '', formatSlot(plan)));
+  if (incoming && plan.status === 'pending') {
+    const actions = node('div', 'plan-card-actions');
+    const accept = node('button', 'button button-primary button-small', 'Accept');
+    const decline = node('button', 'button button-danger button-small', 'Decline');
+    accept.type = decline.type = 'button';
+    accept.addEventListener('click', () => respondToPlan(plan.id, true, accept, decline));
+    decline.addEventListener('click', () => respondToPlan(plan.id, false, accept, decline));
+    actions.append(accept, decline);
+    card.append(actions);
+  } else if (plan.status === 'pending') {
+    card.append(node('p', 'form-note', 'Waiting for their reply.'));
+  }
+  return card;
+}
+
+async function respondToPlan(id, accept, acceptButton, declineButton) {
+  acceptButton.disabled = declineButton.disabled = true;
+  try {
+    await request(`/api/plans/${id}/respond`, 'POST', { accept });
+    state.lastPlansKey = '';
+    notice(accept ? 'Plan accepted.' : 'Plan declined.');
+    await loadConversations();
+  } catch (failure) {
+    notice(messageText(failure), true);
+    acceptButton.disabled = declineButton.disabled = false;
+  }
 }
 
 async function loadMessages() {
@@ -903,6 +1136,10 @@ function renderMessages(conversation, messages) {
     header.append(node('span', '', `${conversation.activity} · ${formatSlot(conversation)}`));
   }
   panel.append(header);
+  const planPanel = node('section', 'plan-panel');
+  planPanel.id = 'plan-panel';
+  planPanel.setAttribute('aria-label', 'Plans in this chat');
+  panel.append(planPanel);
   const scroll = node('div', 'message-scroll');
   if (!messages.length) scroll.append(node('div', 'small-empty', 'Say hello and make a plan together.'));
   for (const message of messages) {
@@ -921,6 +1158,8 @@ function renderMessages(conversation, messages) {
   input.required = true;
   input.placeholder = `Message ${firstName(conversation.other_user.name)}…`;
   input.setAttribute('aria-label', `Message ${conversation.other_user.name}`);
+  input.value = state.chatDrafts.get(conversation.id) || '';
+  input.addEventListener('input', () => state.chatDrafts.set(conversation.id, input.value));
   const send = node('button', 'button button-primary button-small', 'Send');
   send.type = 'submit';
   form.append(input, send);
@@ -932,6 +1171,7 @@ function renderMessages(conversation, messages) {
     try {
       await request(`/api/conversations/${conversation.id}/messages`, 'POST', { body });
       input.value = '';
+      state.chatDrafts.delete(conversation.id);
       state.lastMessagesKey = '';
       await loadMessages();
       await loadConversations();
@@ -941,6 +1181,7 @@ function renderMessages(conversation, messages) {
     }
   });
   panel.append(form);
+  renderPlanPanel();
   scroll.scrollTop = scroll.scrollHeight;
 }
 
@@ -996,6 +1237,9 @@ async function init() {
   setInterval(() => {
     if (state.me && state.view === 'messages' && state.activeConversationId) loadMessages().catch(() => {});
   }, 5000);
+  setInterval(() => {
+    if (state.me) loadConversations().catch(() => {});
+  }, 10000);
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -72,7 +72,7 @@
           <button class="nav-button is-active" type="button" data-view="match" aria-current="page"><span class="nav-icon" aria-hidden="true">✳</span> Your match</button>
           <button class="nav-button" type="button" data-view="events"><span class="nav-icon" aria-hidden="true">♡</span> Meet again</button>
           <button class="nav-button" type="button" data-view="invitations"><span class="nav-icon" aria-hidden="true">↗</span> Invitations <span id="invite-count" class="nav-count" hidden></span></button>
-          <button class="nav-button" type="button" data-view="messages"><span class="nav-icon" aria-hidden="true">◌</span> Messages</button>
+          <button id="messages-nav" class="nav-button" type="button" data-view="messages"><span class="nav-icon" aria-hidden="true">◌</span> Messages <span id="plan-count" class="nav-count" hidden></span></button>
           <button class="nav-button" type="button" data-view="profile"><span class="nav-icon" aria-hidden="true">☷</span> Your profile</button>
         </nav>
         <div class="sidebar-note">
@@ -107,7 +107,7 @@
         </section>
 
         <section id="view-messages" class="view" aria-labelledby="messages-title" hidden>
-          <div class="view-heading"><div><p class="eyebrow">Keep the plan going</p><h1 id="messages-title">Messages</h1><p class="view-subtitle">Chats open after an invitation is accepted.</p></div></div>
+          <div class="view-heading"><div><p class="eyebrow">Keep the plan going</p><h1 id="messages-title">Messages</h1><p class="view-subtitle">Chat with someone you connected with, and make another plan together.</p></div></div>
           <div class="messages-layout">
             <div class="conversation-column"><h2>Your chats</h2><div id="conversation-list" class="conversation-list"></div></div>
             <div id="chat-panel" class="chat-panel"><div class="chat-empty"><span aria-hidden="true">◌</span><strong>Pick a conversation</strong><p>Your messages will appear here.</p></div></div>
