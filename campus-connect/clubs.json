@@ -1,0 +1,77 @@
+{
+  "browse_url": "https://one.illinois.edu/club_signup",
+  "clubs": [
+    {
+      "name": "Badminton For Fun",
+      "url": "https://one.illinois.edu/BadmintonForFun/",
+      "description": "Recreational badminton and social play for students of any skill level.",
+      "tags": ["badminton", "racket sports", "sports", "recreation"]
+    },
+    {
+      "name": "Illini Badminton Intercollegiate Sports Club",
+      "url": "https://one.illinois.edu/IlliniBadmintonIntercollegiateSportsClub/",
+      "description": "A competitive but friendly badminton community for players who want to challenge themselves.",
+      "tags": ["badminton", "racket sports", "sports", "competition"]
+    },
+    {
+      "name": "Outdoor Adventure Club",
+      "url": "https://one.illinois.edu/OutdoorAdventureClub/",
+      "description": "A welcoming group that makes outdoor experiences accessible and teaches outdoor stewardship.",
+      "tags": ["outdoors", "outdoor adventure", "hiking", "nature"]
+    },
+    {
+      "name": "Climbing Club at UIUC",
+      "url": "https://one.illinois.edu/ClimbingClub/",
+      "description": "Introduces people to climbing and promotes safe climbing and environmental stewardship.",
+      "tags": ["climbing", "rock climbing", "sports", "outdoors"]
+    },
+    {
+      "name": "Illini Wildlife and Conservation Club",
+      "url": "https://publish.illinois.edu/illini-wildlife-and-conservation/",
+      "description": "Wildlife and conservation group with nature outings, speakers, socials, and volunteering.",
+      "tags": ["wildlife", "conservation", "nature", "outdoors", "state parks"]
+    },
+    {
+      "name": "Flashpoint Photography Club",
+      "url": "https://one.illinois.edu/FlashpointPhotographyClub/",
+      "description": "Photography community with excursions, workshops, and social events.",
+      "tags": ["photography", "photos", "art", "creative"]
+    },
+    {
+      "name": "Game Night",
+      "url": "https://one.illinois.edu/GameNight/",
+      "description": "A recreational club for board games, card games, and video games.",
+      "tags": ["board games", "card games", "video games", "gaming"]
+    },
+    {
+      "name": "Film Score Orchestra (FSO)",
+      "url": "https://one.illinois.edu/filmscoreorchestra/",
+      "description": "An orchestra that performs music from films for the Champaign-Urbana community.",
+      "tags": ["music", "orchestra", "film scores", "instruments"]
+    },
+    {
+      "name": "Electronic Music Club",
+      "url": "https://one.illinois.edu/ElectronicMusicClub/",
+      "description": "A community for electronic music producers, DJs, and listeners of all skill levels.",
+      "tags": ["electronic music", "music production", "dj", "edm", "music"]
+    },
+    {
+      "name": "Amateur Artists of Illustration",
+      "url": "https://one.illinois.edu/AmateurArtistsofIllustration/",
+      "description": "Students interested in drawing connect and share their illustrations.",
+      "tags": ["drawing", "illustration", "art", "sketching"]
+    },
+    {
+      "name": "Best Buddies International",
+      "url": "https://one.illinois.edu/BestBuddiesInternational/",
+      "description": "Student volunteers build one-to-one friendships with people with intellectual and developmental disabilities.",
+      "tags": ["volunteering", "community service", "friendship", "inclusion"]
+    },
+    {
+      "name": "American Red Cross Club at the University of Illinois at Urbana Champaign",
+      "url": "https://one.illinois.edu/AmericanRedCrossClub/",
+      "description": "Students volunteer in blood drives, emergency preparedness, and community service.",
+      "tags": ["volunteering", "community service", "blood drives", "health"]
+    }
+  ]
+}

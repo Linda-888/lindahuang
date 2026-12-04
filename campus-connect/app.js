@@ -4,8 +4,26 @@ const CALENDAR_START = 8 * 60;
 const CALENDAR_END = 22 * 60;
 const CALENDAR_STEP = 30;
 const MAX_AVAILABILITY_RANGES = 28;
+const CLUB_SYNONYMS = [
+  ['badminton', 'racquet sports', 'racket sports'],
+  ['photography', 'photo', 'photos', 'camera'],
+  ['hiking', 'outdoors', 'outdoor', 'nature', 'trail', 'trails'],
+  ['board games', 'tabletop games', 'tabletop'],
+  ['coding', 'programming', 'computer science', 'software'],
+  ['volunteering', 'volunteer', 'community service'],
+  ['fitness', 'exercise', 'workout', 'workouts', 'gym'],
+  ['painting', 'drawing', 'visual arts', 'art'],
+  ['music', 'singing', 'choir', 'band'],
+  ['dance', 'dancing'],
+  ['reading', 'book', 'books', 'literature'],
+  ['film', 'movie', 'movies', 'cinema'],
+  ['cooking', 'cook', 'baking', 'bake', 'food'],
+  ['sustainability', 'environment', 'climate'],
+].map((group) => group.map(normalizeClubText));
 let calendarDrag = null;
 let suppressCalendarClickUntil = 0;
+let clubCatalogPromise = null;
+let clubRenderTimer = null;
 
 const state = {
   me: null,
@@ -29,6 +47,8 @@ const state = {
   pendingPlanCount: 0,
   planCountKnown: false,
   chatDrafts: new Map(),
+  clubCatalog: null,
+  clubLoadState: 'idle',
   guideStep: 0,
 };
 
@@ -108,6 +128,144 @@ function parsedList(value) {
   });
 }
 
+function normalizeClubText(value) {
+  return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+function includesWholePhrase(text, phrase) {
+  return Boolean(phrase) && (` ${text} `).includes(` ${phrase} `);
+}
+
+function clubTagScore(interest, tag) {
+  if (interest === tag) return 12;
+  if (includesWholePhrase(interest, tag)) return 9;
+  if (interest.length >= 4 && includesWholePhrase(tag, interest)) return 7;
+  if (CLUB_SYNONYMS.some((group) =>
+    group.some((phrase) => includesWholePhrase(interest, phrase)) &&
+    group.some((phrase) => includesWholePhrase(tag, phrase)))) return 5;
+  return 0;
+}
+
+function rankClubs(clubs, interestItems) {
+  const interests = [...new Map(interestItems.map((item) => [normalizeClubText(item), item.trim()])
+    .filter(([normalized]) => normalized)).entries()];
+  const ranked = [];
+  for (const club of clubs) {
+    const tags = club.tags.map(normalizeClubText).filter(Boolean);
+    let score = 0;
+    let best = null;
+    for (const [normalized, original] of interests) {
+      let match = 0;
+      for (const tag of tags) match = Math.max(match, clubTagScore(normalized, tag));
+      score += match;
+      if (match && (!best || match > best.score)) best = { interest: original, score: match };
+    }
+    if (score > 0 && best) ranked.push({ club, score, reason: best.score >= 7
+      ? `Matches your interest in ${best.interest}` : `Related to your interest in ${best.interest}` });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.club.name.localeCompare(b.club.name) || a.club.url.localeCompare(b.club.url));
+  return ranked;
+}
+
+function safeClubUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : null;
+  } catch { return null; }
+}
+
+async function loadClubCatalog() {
+  if (state.clubLoadState === 'loaded') return;
+  if (clubCatalogPromise) return clubCatalogPromise;
+  state.clubLoadState = 'loading';
+  renderClubSuggestions();
+  clubCatalogPromise = (async () => {
+    try {
+      const response = await fetch('/clubs.json', { credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Club catalog unavailable.');
+      const data = await response.json();
+      if (!Array.isArray(data.clubs) || !safeClubUrl(data.browse_url)) throw new Error('Invalid club catalog.');
+      state.clubCatalog = {
+        browse_url: safeClubUrl(data.browse_url),
+        clubs: data.clubs.filter((club) =>
+          club && typeof club.name === 'string' && typeof club.description === 'string' &&
+          Array.isArray(club.tags) && club.tags.every((tag) => typeof tag === 'string') &&
+          safeClubUrl(club.url)),
+      };
+      state.clubLoadState = 'loaded';
+    } catch {
+      state.clubLoadState = 'error';
+    } finally {
+      clubCatalogPromise = null;
+      renderClubSuggestions();
+    }
+  })();
+  return clubCatalogPromise;
+}
+
+function clubLink(url, label, className = '') {
+  const link = node('a', className, label);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function renderClubList(id, interests, limit) {
+  const target = byId(id);
+  target.replaceChildren();
+  if (state.clubLoadState === 'idle' || state.clubLoadState === 'loading') {
+    target.append(node('p', 'club-message', 'Finding club ideas…'));
+    return;
+  }
+  if (state.clubLoadState === 'error') {
+    const message = node('div', 'club-message');
+    message.append(node('span', '', 'Club ideas are unavailable right now. '));
+    const retry = node('button', 'text-button', 'Try again');
+    retry.type = 'button';
+    retry.addEventListener('click', loadClubCatalog);
+    message.append(retry);
+    target.append(message);
+    return;
+  }
+  if (!interests.length) {
+    target.append(node('p', 'club-message', 'Add a hobby or activity to see club ideas.'));
+    return;
+  }
+  const results = rankClubs(state.clubCatalog.clubs, interests).slice(0, limit);
+  if (!results.length) {
+    const empty = node('p', 'club-message');
+    empty.append(node('span', '', 'No close club match from this small list. '));
+    empty.append(clubLink(state.clubCatalog.browse_url, 'Browse all Illinois clubs ↗'));
+    target.append(empty);
+    return;
+  }
+  const grid = node('div', 'club-grid');
+  for (const result of results) {
+    const card = node('article', 'club-card');
+    card.append(node('h4', '', result.club.name));
+    card.append(node('p', 'club-description', result.club.description));
+    card.append(node('p', 'club-reason', result.reason));
+    const link = clubLink(result.club.url, 'View club page ↗', 'club-link');
+    link.setAttribute('aria-label', `View ${result.club.name} club page in a new tab`);
+    card.append(link);
+    grid.append(card);
+  }
+  target.append(grid);
+  target.append(clubLink(state.clubCatalog.browse_url, 'Browse all Illinois clubs ↗', 'club-browse'));
+}
+
+function renderClubSuggestions() {
+  renderClubList('profile-clubs-list', [...parsedList(byId('hobbies-input').value), ...parsedList(byId('activities-input').value)], 4);
+  renderClubList('match-clubs-list', [...(state.me?.hobbies || []), ...(state.me?.activities || [])], 3);
+}
+
+function scheduleClubSuggestions() {
+  clearTimeout(clubRenderTimer);
+  clubRenderTimer = setTimeout(renderClubSuggestions, 150);
+}
+
 function setAuthMode(mode) {
   state.authMode = mode;
   const registering = mode === 'register';
@@ -150,6 +308,7 @@ async function showSignedIn(user) {
   byId('account-name').textContent = user.name;
   byId('sidebar-greeting').textContent = `Hi, ${firstName(user.name)}. Let's find your people.`;
   fillProfile(user);
+  loadClubCatalog();
   await Promise.allSettled([loadInvitations(), loadConversations()]);
   if (!hasCompleteProfile()) {
     showView('profile');
@@ -179,6 +338,7 @@ function showView(view) {
   if (view === 'invitations') loadInvitations().catch((error) => notice(messageText(error), true));
   if (view === 'messages') loadConversations().catch((error) => notice(messageText(error), true));
   if (view === 'profile') resetGuide();
+  if (view === 'profile' || view === 'match') renderClubSuggestions();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -188,6 +348,7 @@ function fillProfile(user) {
   state.availability = normalizeAvailability(user.availability || []);
   renderAvailability();
   renderCalendar();
+  renderClubSuggestions();
 }
 
 function timeMinutes(value) {
@@ -408,11 +569,13 @@ function guideReply(event) {
   input.value = '';
   if (state.guideStep === 0) {
     byId('hobbies-input').value = parsedList(reply).join(', ');
+    renderClubSuggestions();
     state.guideStep = 1;
     input.placeholder = 'Badminton, board games, study together…';
     guideBubble('Nice. What activities would you like to do with someone else?');
   } else if (state.guideStep === 1) {
     byId('activities-input').value = parsedList(reply).join(', ');
+    renderClubSuggestions();
     state.guideStep = 2;
     byId('guide-form').hidden = true;
     guideBubble('Great! Pick times on the calendar or enter exact times below, then save. I’ll look for one person with a shared interest and a shared time.');
@@ -1248,6 +1411,8 @@ async function init() {
   calendar.addEventListener('pointerup', calendarPointerEnd);
   calendar.addEventListener('pointercancel', calendarPointerEnd);
   byId('profile-form').addEventListener('submit', saveProfile);
+  byId('hobbies-input').addEventListener('input', scheduleClubSuggestions);
+  byId('activities-input').addEventListener('input', scheduleClubSuggestions);
   byId('guide-form').addEventListener('submit', guideReply);
   byId('create-event-form').addEventListener('submit', createEvent);
   byId('join-event-form').addEventListener('submit', joinEvent);

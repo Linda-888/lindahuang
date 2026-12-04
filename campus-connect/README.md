@@ -4,6 +4,8 @@ A small working prototype for meeting students through things they want to do to
 
 In the profile, students can drag on a weekly calendar, tap a 30-minute block, or enter exact free times below it.
 
+As students type hobbies or activities, the profile suggests matching clubs from a small verified Illinois catalog and links to their official pages. The match view shows the same suggestions after saving. For interests outside the catalog, the site links to the full OneIllinois directory.
+
 Students can also reconnect after an event. Someone creates an event and shares its join code. Attendees can privately choose people they would like to meet again; a connection and chat appear only when both people choose each other.
 
 Every event also has a group chat in Messages. The creator can use it right away, and students who join with the code can see and send messages there.

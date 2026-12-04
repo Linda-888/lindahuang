@@ -85,6 +85,10 @@
         <section id="view-match" class="view" aria-labelledby="match-title">
           <div class="view-heading"><div><p class="eyebrow">A good place to start</p><h1 id="match-title">Find someone to join you.</h1><p class="view-subtitle">One shared interest. One shared time. One simple invitation.</p></div><span class="heading-ornament" aria-hidden="true">✳</span></div>
           <div id="match-content" class="match-content" aria-live="polite"></div>
+          <section class="club-panel club-panel-compact" aria-labelledby="match-clubs-title">
+            <div class="club-panel-heading"><h2 id="match-clubs-title">Illinois clubs you might like</h2><p>Based on the interests you saved in your profile.</p></div>
+            <div id="match-clubs-list" aria-live="polite"></div>
+          </section>
         </section>
 
         <section id="view-events" class="view" aria-labelledby="events-title" hidden>
@@ -129,6 +133,10 @@
               <div class="form-section"><div class="form-section-heading"><span>01</span><div><h2>Your interests</h2><p>Separate each one with a comma.</p></div></div>
                 <div class="field"><label for="hobbies-input">Hobbies and interests</label><textarea id="hobbies-input" rows="3" placeholder="Board games, photography, hiking"></textarea></div>
                 <div class="field"><label for="activities-input">Things you want to do with someone</label><textarea id="activities-input" rows="3" placeholder="Badminton, study together, visit the art museum"></textarea></div>
+                <section class="club-panel" aria-labelledby="profile-clubs-title">
+                  <div class="club-panel-heading"><h3 id="profile-clubs-title">Illinois clubs you might like</h3><p>These ideas change as you add interests above.</p></div>
+                  <div id="profile-clubs-list" aria-live="polite"></div>
+                </section>
               </div>
               <div class="form-section"><div class="form-section-heading"><span>02</span><div><h2>Your free time</h2><p>Share times you’re open to meeting, rather than your whole schedule.</p></div></div>
                 <div class="calendar-heading"><h3>Choose times on the week</h3><span class="calendar-legend"><span aria-hidden="true"></span> Free time</span></div>

@@ -35,7 +35,7 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 DAY_INDEX = {day: index for index, day in enumerate(DAYS)}
 TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-STATIC_SUFFIXES = {".html", ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
+STATIC_SUFFIXES = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
 
 
 class ApiError(Exception):
@@ -1177,11 +1177,16 @@ class CampusHandler(BaseHTTPRequestHandler):
         if not parts or any(part.startswith(".") or part == "data" for part in parts):
             raise ApiError(404, "Not found.")
         target = (ROOT / requested.lstrip("/")).resolve()
-        if not target.is_relative_to(ROOT) or target.suffix.lower() not in STATIC_SUFFIXES or not target.is_file():
+        if (
+            not target.is_relative_to(ROOT)
+            or target.suffix.lower() not in STATIC_SUFFIXES
+            or (target.suffix.lower() == ".json" and target.name != "clubs.json")
+            or not target.is_file()
+        ):
             raise ApiError(404, "Not found.")
         content = target.read_bytes()
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if target.suffix.lower() in {".html", ".css", ".js", ".svg"}:
+        if target.suffix.lower() in {".html", ".css", ".js", ".json", ".svg"}:
             content_type += "; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", content_type)
