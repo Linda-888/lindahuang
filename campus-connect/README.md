@@ -2,7 +2,7 @@
 
 A small working prototype for meeting students through things they want to do together. Students enter hobbies, activities, and time windows they are willing to share. The site suggests one person with a shared interest and overlapping free time. An invitation starts a conversation after the other student accepts.
 
-Visitors can explore club suggestions without signing in. An account is needed when they choose to save a profile, find people, or chat. For this class demo, a sign-in ID may be made up as long as it contains `@`; the site does not send or verify email.
+Visitors can explore club suggestions without signing in. An account is needed when they choose to save a profile, find people, or chat. In the current class demo, a sign-in ID may be made up as long as it contains `@`; the live site does not send or verify email.
 
 In the profile, students can drag on a weekly calendar, tap a 30-minute block, or enter exact free times below it.
 
@@ -24,6 +24,12 @@ python3 server.py --host 127.0.0.1 --port 8766
 ```
 
 Open <http://127.0.0.1:8766> in your browser. The SQLite database is saved in `data/` so accounts and messages remain after restarting the server. `data/` is ignored by Git.
+
+## Optional email verification
+
+Email verification is off by default. Setting `CAMPUS_REQUIRE_EMAIL_VERIFICATION=1` switches registration to a real email flow: a new account must confirm a six-digit code before it can sign in. For local tests, `CAMPUS_VERIFICATION_OUTBOX` can write codes to a temporary file instead of sending mail. The server only allows this outbox on a loopback host with secure-cookie mode off; never use it as a public delivery method.
+
+To enable verification on a hosted site, set `CAMPUS_RESEND_API_KEY` and `CAMPUS_FROM_EMAIL` to a sender address verified with Resend in the host's secret environment settings, then enable `CAMPUS_REQUIRE_EMAIL_VERIFICATION=1`. Keep provider keys and verification codes out of Git. The current live class site stays in demo-ID mode until those settings are provided and verification is deliberately enabled.
 
 ## Host on Render
 
@@ -58,4 +64,4 @@ From the project folder, run:
 python3 -m unittest -v test_server.py
 ```
 
-The tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time.
+The tests start isolated servers and temporary databases. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and optional email verification. Verification tests use a temporary outbox and send no real mail.

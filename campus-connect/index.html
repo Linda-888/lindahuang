@@ -75,18 +75,34 @@
             <input id="auth-name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Alex Chen" required>
           </div>
           <div class="field">
-            <label for="auth-email">Sign-in ID</label>
+            <label id="auth-email-label" for="auth-email">Sign-in ID</label>
             <input id="auth-email" name="email" type="text" inputmode="email" autocomplete="username" maxlength="254" pattern=".*@.*" title="Include @ in your sign-in ID" aria-describedby="auth-email-help" placeholder="alex@demo" required>
-            <p id="auth-email-help" class="field-help">For this class demo, any name with @ works. No real email needed.</p>
+            <p id="auth-email-help" class="field-help" aria-live="polite">For this class demo, any name with @ works. No real email needed.</p>
           </div>
           <div class="field">
             <label for="auth-password">Password</label>
             <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters" required>
           </div>
           <p id="auth-error" class="field-error" role="alert" hidden></p>
+          <button id="auth-config-retry" class="text-button" type="button" hidden>Retry sign-in settings</button>
           <button id="auth-submit" class="button button-primary button-full" type="submit">Create account <span aria-hidden="true">↗</span></button>
         </form>
-        <p class="auth-hint">An account lets you save interests, invite someone to join you, and take part in conversations.</p>
+        <p id="auth-hint" class="auth-hint">An account lets you save interests, invite someone to join you, and take part in conversations.</p>
+      </section>
+    </main>
+
+    <main id="verify-screen" class="verify-screen" hidden>
+      <section class="verify-card" aria-labelledby="verify-title">
+        <p class="card-kicker">One step before connecting</p>
+        <h1 id="verify-title">Check your email</h1>
+        <p>Enter the code for <strong id="verify-email-address"></strong>. It may take a few minutes to arrive.</p>
+        <form id="verify-form" novalidate>
+          <div class="field"><label for="verify-code">6-digit verification code</label><input id="verify-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="Enter 6 digits"></div>
+          <p id="verify-error" class="field-error" role="alert" hidden></p>
+          <button id="verify-submit" class="button button-primary button-full" type="submit">Verify and continue <span aria-hidden="true">↗</span></button>
+        </form>
+        <p id="verify-status" class="verify-status" role="status" aria-live="polite"></p>
+        <div class="verify-actions"><button id="resend-code" class="text-button" type="button">Request another code</button><button id="change-email" class="text-button" type="button">Use another email</button><button id="verify-back" class="text-button" type="button">Explore clubs</button></div>
       </section>
     </main>
 

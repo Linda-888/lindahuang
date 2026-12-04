@@ -25,6 +25,7 @@ let suppressCalendarClickUntil = 0;
 let clubCatalogPromise = null;
 let clubRenderTimer = null;
 let authGeneration = 0;
+let authConfigPromise = null;
 
 const state = {
   me: null,
@@ -50,6 +51,13 @@ const state = {
   chatDrafts: new Map(),
   clubCatalog: null,
   clubLoadState: 'idle',
+  authConfigLoaded: false,
+  authConfigError: false,
+  authSubmitting: false,
+  emailVerificationRequired: false,
+  pendingVerificationEmail: '',
+  pendingVerificationGuestInterests: [],
+  verificationReturnMode: 'register',
   guideStep: 0,
 };
 
@@ -88,6 +96,7 @@ async function request(path, method = 'GET', body) {
   if (!response.ok) {
     const error = new Error(data.error || `Request failed (${response.status}).`);
     error.status = response.status;
+    error.data = data;
     throw error;
   }
   return data;
@@ -276,6 +285,63 @@ function scheduleClubSuggestions() {
   clubRenderTimer = setTimeout(renderClubSuggestions, 150);
 }
 
+function applyAuthConfig() {
+  const input = byId('auth-email');
+  const help = byId('auth-email-help');
+  const retry = byId('auth-config-retry');
+  const submit = byId('auth-submit');
+  if (!state.authConfigLoaded) {
+    help.textContent = state.authConfigError ? 'Sign-in settings are unavailable. Try again.' : 'Checking sign-in settings…';
+    retry.hidden = !state.authConfigError;
+    submit.disabled = true;
+    return;
+  }
+  retry.hidden = true;
+  submit.disabled = state.authSubmitting;
+  if (state.emailVerificationRequired) {
+    byId('auth-email-label').textContent = 'Email address';
+    input.type = 'email';
+    input.pattern = '.+@.+\\..+';
+    input.title = 'Enter an email address you can open, such as alex@example.com';
+    input.placeholder = 'alex@example.com';
+    input.autocomplete = 'email';
+    help.textContent = 'Use an email address you can open. A verification code will be sent there.';
+    byId('auth-hint').textContent = 'You can explore clubs now. Verify your email to save interests and connect with people.';
+  } else {
+    byId('auth-email-label').textContent = 'Sign-in ID';
+    input.type = 'text';
+    input.pattern = '.*@.*';
+    input.title = 'Include @ in your sign-in ID';
+    input.placeholder = 'alex@demo';
+    input.autocomplete = 'username';
+    help.textContent = 'For this class demo, any name with @ works. No real email needed.';
+    byId('auth-hint').textContent = 'An account lets you save interests, invite someone to join you, and take part in conversations.';
+  }
+}
+
+async function loadAuthConfig() {
+  if (state.authConfigLoaded) return true;
+  if (authConfigPromise) return authConfigPromise;
+  state.authConfigError = false;
+  applyAuthConfig();
+  authConfigPromise = (async () => {
+    try {
+      const data = await request('/api/config');
+      state.emailVerificationRequired = data.email_verification_required === true;
+      state.authConfigLoaded = true;
+      formError('auth-error');
+      return true;
+    } catch {
+      state.authConfigError = true;
+      return false;
+    } finally {
+      authConfigPromise = null;
+      applyAuthConfig();
+    }
+  })();
+  return authConfigPromise;
+}
+
 function setAuthMode(mode) {
   state.authMode = mode;
   const registering = mode === 'register';
@@ -289,13 +355,20 @@ function setAuthMode(mode) {
   byId('auth-title').textContent = registering ? 'Get started' : 'Welcome back';
   byId('auth-submit').replaceChildren(document.createTextNode(registering ? 'Create account ' : 'Sign in '), node('span', '', '↗'));
   formError('auth-error');
+  applyAuthConfig();
 }
 
 function showGuestScreen() {
   authGeneration += 1;
   byId('auth-password').value = '';
+  byId('verify-code').value = '';
+  byId('verify-email-address').textContent = '';
+  byId('verify-status').textContent = '';
+  state.pendingVerificationEmail = '';
+  state.pendingVerificationGuestInterests = [];
   byId('guest-screen').hidden = false;
   byId('auth-screen').hidden = true;
+  byId('verify-screen').hidden = true;
   byId('app-screen').hidden = true;
   byId('guest-actions').hidden = false;
   byId('account-actions').hidden = true;
@@ -305,17 +378,40 @@ function showGuestScreen() {
 function showAuthScreen(mode) {
   authGeneration += 1;
   setAuthMode(mode);
+  if (!state.authConfigLoaded) loadAuthConfig();
   byId('guest-screen').hidden = true;
   byId('auth-screen').hidden = false;
+  byId('verify-screen').hidden = true;
   byId('app-screen').hidden = true;
   byId('guest-actions').hidden = false;
   byId('account-actions').hidden = true;
   byId(mode === 'register' ? 'auth-name' : 'auth-email').focus();
 }
 
+function showVerificationScreen(email, { returnMode = 'register', guestInterests = [] } = {}) {
+  authGeneration += 1;
+  state.pendingVerificationEmail = email;
+  state.pendingVerificationGuestInterests = guestInterests;
+  state.verificationReturnMode = returnMode;
+  byId('verify-email-address').textContent = email;
+  byId('verify-code').value = '';
+  byId('verify-status').textContent = '';
+  formError('verify-error');
+  byId('guest-screen').hidden = true;
+  byId('auth-screen').hidden = true;
+  byId('verify-screen').hidden = false;
+  byId('app-screen').hidden = true;
+  byId('guest-actions').hidden = false;
+  byId('account-actions').hidden = true;
+  byId('verify-code').focus();
+}
+
 function showSignedOut({ clearGuest = false } = {}) {
   authGeneration += 1;
   state.me = null;
+  state.pendingVerificationEmail = '';
+  state.pendingVerificationGuestInterests = [];
+  state.verificationReturnMode = 'register';
   state.match = null;
   state.invitations = { incoming: [], outgoing: [] };
   state.events = [];
@@ -370,8 +466,13 @@ function showSignedOut({ clearGuest = false } = {}) {
 async function showSignedIn(user, { guestInterests = [] } = {}) {
   authGeneration += 1;
   state.me = user;
+  state.pendingVerificationEmail = '';
+  state.pendingVerificationGuestInterests = [];
+  byId('verify-email-address').textContent = '';
+  byId('verify-status').textContent = '';
   byId('guest-screen').hidden = true;
   byId('auth-screen').hidden = true;
+  byId('verify-screen').hidden = true;
   byId('app-screen').hidden = false;
   byId('guest-actions').hidden = true;
   byId('account-actions').hidden = false;
@@ -1511,32 +1612,102 @@ function renderMessages(conversation, messages) {
 async function handleAuth(event) {
   event.preventDefault();
   formError('auth-error');
+  if (!state.authConfigLoaded) {
+    formError('auth-error', 'Sign-in settings are unavailable. Try again.');
+    return;
+  }
   const form = byId('auth-form');
   if (!form.reportValidity()) return;
   const generation = authGeneration;
   const mode = state.authMode;
+  const guestInterests = parsedList(byId('guest-interests').value);
   const button = byId('auth-submit');
-  button.disabled = true;
+  state.authSubmitting = true;
+  applyAuthConfig();
   const email = byId('auth-email').value.trim();
   const password = byId('auth-password').value;
   const body = mode === 'register' ? { name: byId('auth-name').value.trim(), email, password } : { email, password };
   try {
     const data = await request(mode === 'register' ? '/api/register' : '/api/login', 'POST', body);
     if (generation !== authGeneration) return;
-    const guestInterests = mode === 'register' ? parsedList(byId('guest-interests').value) : [];
+    if (data.verification_required) {
+      byId('auth-password').value = '';
+      showVerificationScreen(data.email || email, { returnMode: mode, guestInterests });
+      return;
+    }
     form.reset();
-    await showSignedIn(data.user, { guestInterests });
+    await showSignedIn(data.user, { guestInterests: mode === 'register' ? guestInterests : [] });
   } catch (error) {
-    if (generation === authGeneration) formError('auth-error', messageText(error));
+    if (generation !== authGeneration) return;
+    if (error.status === 403 && error.data?.verification_required) {
+      byId('auth-password').value = '';
+      showVerificationScreen(error.data.email || email, { returnMode: mode, guestInterests });
+    } else {
+      formError('auth-error', messageText(error));
+    }
+  } finally {
+    state.authSubmitting = false;
+    applyAuthConfig();
+  }
+}
+
+async function handleVerify(event) {
+  event.preventDefault();
+  formError('verify-error');
+  const form = byId('verify-form');
+  if (!form.reportValidity()) return;
+  const generation = authGeneration;
+  const email = state.pendingVerificationEmail;
+  const code = byId('verify-code').value.trim();
+  const button = byId('verify-submit');
+  button.disabled = true;
+  try {
+    const data = await request('/api/verify-email', 'POST', { email, code });
+    if (generation !== authGeneration) return;
+    byId('auth-form').reset();
+    await showSignedIn(data.user, { guestInterests: state.pendingVerificationGuestInterests });
+  } catch (error) {
+    if (generation === authGeneration) formError('verify-error', messageText(error));
   } finally {
     button.disabled = false;
   }
+}
+
+async function resendVerification() {
+  const generation = authGeneration;
+  const email = state.pendingVerificationEmail;
+  const button = byId('resend-code');
+  button.disabled = true;
+  byId('verify-status').textContent = 'Requesting another code…';
+  try {
+    await request('/api/resend-verification', 'POST', { email });
+    if (generation === authGeneration) byId('verify-status').textContent = 'If this address is eligible, another code was requested. Check your inbox in a moment.';
+  } catch (error) {
+    if (generation === authGeneration) byId('verify-status').textContent = `Could not request another code. ${messageText(error)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function changeVerificationEmail() {
+  const email = state.pendingVerificationEmail;
+  const mode = state.verificationReturnMode;
+  showAuthScreen(mode);
+  byId('auth-email').value = email;
+  byId('auth-password').value = '';
+  byId('auth-email').focus();
+  byId('auth-email').select();
 }
 
 async function init() {
   byId('header-signin').addEventListener('click', () => showAuthScreen('login'));
   byId('guest-find-people').addEventListener('click', () => showAuthScreen('register'));
   byId('auth-back').addEventListener('click', showGuestScreen);
+  byId('auth-config-retry').addEventListener('click', loadAuthConfig);
+  byId('verify-form').addEventListener('submit', handleVerify);
+  byId('resend-code').addEventListener('click', resendVerification);
+  byId('change-email').addEventListener('click', changeVerificationEmail);
+  byId('verify-back').addEventListener('click', showGuestScreen);
   byId('guest-interests').addEventListener('input', scheduleClubSuggestions);
   byId('register-tab').addEventListener('click', () => setAuthMode('register'));
   byId('login-tab').addEventListener('click', () => setAuthMode('login'));
@@ -1566,6 +1737,7 @@ async function init() {
   byId('join-event-form').addEventListener('submit', joinEvent);
   setAuthMode('register');
   showSignedOut();
+  loadAuthConfig();
   loadClubCatalog();
   const initialGeneration = authGeneration;
   try {

@@ -18,6 +18,8 @@ import re
 import secrets
 import sqlite3
 import time
+import urllib.error
+import urllib.request
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from http import cookies
@@ -30,6 +32,18 @@ ROOT = Path(__file__).resolve().parent
 SESSION_NAME = "campus_session"
 SESSION_SECONDS = 14 * 24 * 60 * 60
 SECURE_SESSION_COOKIE = os.environ.get("CAMPUS_SECURE_COOKIE") == "1"
+REQUIRE_EMAIL_VERIFICATION = os.environ.get("CAMPUS_REQUIRE_EMAIL_VERIFICATION") == "1"
+RESEND_API_KEY = os.environ.get("CAMPUS_RESEND_API_KEY", "")
+FROM_EMAIL = os.environ.get("CAMPUS_FROM_EMAIL", "")
+VERIFICATION_OUTBOX = os.environ.get("CAMPUS_VERIFICATION_OUTBOX", "")
+VERIFICATION_COOKIE_NAME = "campus_verify"
+VERIFICATION_CODE_SECONDS = 10 * 60
+VERIFICATION_CHALLENGE_SECONDS = 30 * 60
+VERIFICATION_SEND_COOLDOWN = 60
+VERIFICATION_SEND_WINDOW = 60 * 60
+VERIFICATION_MAX_SENDS = 3
+VERIFICATION_MAX_ATTEMPTS = 5
+REAL_EMAIL_RE = re.compile(r"^[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,63}$")
 MAX_JSON_BYTES = 32 * 1024
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 DAY_INDEX = {day: index for index, day in enumerate(DAYS)}
@@ -74,6 +88,7 @@ def init_db(path: Path) -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 email TEXT NOT NULL UNIQUE,
+                email_verified_at TEXT,
                 password_hash TEXT NOT NULL,
                 hobbies_json TEXT NOT NULL DEFAULT '[]',
                 activities_json TEXT NOT NULL DEFAULT '[]',
@@ -86,6 +101,17 @@ def init_db(path: Path) -> None:
                 expires_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                code_hash TEXT NOT NULL,
+                code_expires_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_sent_at INTEGER NOT NULL,
+                window_started_at INTEGER NOT NULL,
+                sends_in_window INTEGER NOT NULL,
+                challenge_hash TEXT NOT NULL,
+                challenge_expires_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS invitations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 from_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -208,6 +234,57 @@ def init_db(path: Path) -> None:
                 WHERE status = 'pending' AND meet_conversation_id IS NOT NULL;
             """
         )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+        if "email_verified_at" not in columns:
+            db.execute("ALTER TABLE users ADD COLUMN email_verified_at TEXT")
+
+
+def check_verification_configuration(host: str) -> None:
+    if not REQUIRE_EMAIL_VERIFICATION:
+        return
+    if VERIFICATION_OUTBOX:
+        if SECURE_SESSION_COOKIE or host not in {"127.0.0.1", "localhost", "::1"}:
+            raise RuntimeError("Verification outbox is only available on a local, non-HTTPS test server.")
+        if RESEND_API_KEY or FROM_EMAIL:
+            raise RuntimeError("Choose either the local verification outbox or the Resend sender.")
+        outbox = Path(VERIFICATION_OUTBOX)
+        if not outbox.is_absolute() or not outbox.parent.is_dir():
+            raise RuntimeError("CAMPUS_VERIFICATION_OUTBOX must be an absolute path in an existing directory.")
+        return
+    if not RESEND_API_KEY or not FROM_EMAIL:
+        raise RuntimeError("Email verification requires CAMPUS_RESEND_API_KEY and CAMPUS_FROM_EMAIL.")
+    if host not in {"127.0.0.1", "localhost", "::1"} and not SECURE_SESSION_COOKIE:
+        raise RuntimeError("Public email verification requires secure session cookies.")
+
+
+def send_verification_code(email: str, code: str) -> None:
+    if VERIFICATION_OUTBOX:
+        line = json.dumps({"to": email, "code": code, "sent_at": now_iso()}, ensure_ascii=False) + "\n"
+        try:
+            fd = os.open(VERIFICATION_OUTBOX, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as outbox:
+                outbox.write(line)
+            return
+        except OSError:
+            raise ApiError(503, "Verification email could not be sent. Please try again.")
+    payload = json.dumps({
+        "from": FROM_EMAIL,
+        "to": [email],
+        "subject": "Your Campus Connect verification code",
+        "text": f"Your Campus Connect verification code is {code}. It expires in 10 minutes.",
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        headers={"Authorization": f"Bearer {RESEND_API_KEY}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            if response.status < 200 or response.status >= 300:
+                raise ApiError(503, "Verification email could not be sent. Please try again.")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ApiError(503, "Verification email could not be sent. Please try again.")
 
 
 def password_hash(password: str) -> str:
@@ -252,6 +329,13 @@ def clean_identifier(value) -> str:
     if "@" not in identifier:
         raise ApiError(400, "Include @ in your sign-in name.")
     return identifier
+
+
+def clean_account_email(value) -> str:
+    email = clean_identifier(value)
+    if REQUIRE_EMAIL_VERIFICATION and not REAL_EMAIL_RE.fullmatch(email):
+        raise ApiError(400, "Enter an email address with a domain, such as name@example.com.")
+    return email
 
 
 def clean_interests(value, label: str) -> list[str]:
@@ -423,7 +507,7 @@ class CampusHandler(BaseHTTPRequestHandler):
             self.log_error("Unhandled server error: %r", exc)
             self._json(500, {"error": "Something went wrong on the server."})
 
-    def _json(self, status: int, payload: dict, *, cookie: str | None = None) -> None:
+    def _json(self, status: int, payload: dict, *, cookie: str | list[str] | None = None) -> None:
         # Escaping HTML-significant characters makes JSON safe even if a client
         # accidentally embeds it in an HTML context.
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -436,7 +520,8 @@ class CampusHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if cookie is not None:
-            self.send_header("Set-Cookie", cookie)
+            for item in cookie if isinstance(cookie, list) else [cookie]:
+                self.send_header("Set-Cookie", item)
         self.end_headers()
         self.wfile.write(body)
 
@@ -457,15 +542,21 @@ class CampusHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "JSON body must be an object.")
         return data
 
-    def _session_token(self) -> str | None:
+    def _cookie_value(self, name: str) -> str | None:
         raw = self.headers.get("Cookie", "")
         jar = cookies.SimpleCookie()
         try:
             jar.load(raw)
         except cookies.CookieError:
             return None
-        morsel = jar.get(SESSION_NAME)
+        morsel = jar.get(name)
         return morsel.value if morsel else None
+
+    def _session_token(self) -> str | None:
+        return self._cookie_value(SESSION_NAME)
+
+    def _verification_token(self) -> str | None:
+        return self._cookie_value(VERIFICATION_COOKIE_NAME)
 
     def _require_user(self, db: sqlite3.Connection) -> sqlite3.Row:
         token = self._session_token()
@@ -477,9 +568,20 @@ class CampusHandler(BaseHTTPRequestHandler):
             "WHERE sessions.token_hash = ? AND sessions.expires_at > ?",
             (token_hash, int(time.time())),
         ).fetchone()
-        if row is None:
+        if row is None or (REQUIRE_EMAIL_VERIFICATION and row["email_verified_at"] is None):
             raise ApiError(401, "Please sign in.")
         return row
+
+    def _verification_cookie(self, token: str, max_age: int = VERIFICATION_CHALLENGE_SECONDS) -> str:
+        jar = cookies.SimpleCookie()
+        jar[VERIFICATION_COOKIE_NAME] = token
+        jar[VERIFICATION_COOKIE_NAME]["path"] = "/api"
+        jar[VERIFICATION_COOKIE_NAME]["max-age"] = str(max_age)
+        jar[VERIFICATION_COOKIE_NAME]["httponly"] = True
+        jar[VERIFICATION_COOKIE_NAME]["samesite"] = "Lax"
+        if SECURE_SESSION_COOKIE:
+            jar[VERIFICATION_COOKIE_NAME]["secure"] = True
+        return jar.output(header="").strip()
 
     def _make_session(self, db: sqlite3.Connection, user_id: int) -> str:
         token = secrets.token_urlsafe(32)
@@ -508,9 +610,60 @@ class CampusHandler(BaseHTTPRequestHandler):
             jar[SESSION_NAME]["secure"] = True
         return jar.output(header="").strip()
 
+    def _begin_verification(self, db: sqlite3.Connection, user_id: int, email: str) -> str:
+        now = int(time.time())
+        existing = db.execute(
+            "SELECT * FROM email_verifications WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        challenge = secrets.token_urlsafe(32)
+        challenge_hash = hashlib.sha256(challenge.encode("utf-8")).hexdigest()
+        window_active = existing is not None and now - existing["window_started_at"] < VERIFICATION_SEND_WINDOW
+        window_started = existing["window_started_at"] if window_active else now
+        sent_count = existing["sends_in_window"] if window_active else 0
+        can_send = (
+            existing is None or
+            (now - existing["last_sent_at"] >= VERIFICATION_SEND_COOLDOWN and sent_count < VERIFICATION_MAX_SENDS)
+        )
+        if can_send:
+            code = f"{secrets.randbelow(1_000_000):06d}"
+            code_hash = password_hash(code)
+            if existing is None:
+                db.execute(
+                    "INSERT INTO email_verifications(user_id, code_hash, code_expires_at, attempts, "
+                    "last_sent_at, window_started_at, sends_in_window, challenge_hash, challenge_expires_at) "
+                    "VALUES (?, ?, ?, 0, ?, ?, 1, ?, ?)",
+                    (user_id, code_hash, now + VERIFICATION_CODE_SECONDS, now, now,
+                     challenge_hash, now + VERIFICATION_CHALLENGE_SECONDS),
+                )
+            else:
+                db.execute(
+                    "UPDATE email_verifications SET code_hash = ?, code_expires_at = ?, attempts = 0, "
+                    "last_sent_at = ?, window_started_at = ?, sends_in_window = ?, "
+                    "challenge_hash = ?, challenge_expires_at = ? WHERE user_id = ?",
+                    (code_hash, now + VERIFICATION_CODE_SECONDS, now, window_started,
+                     sent_count + 1, challenge_hash, now + VERIFICATION_CHALLENGE_SECONDS, user_id),
+                )
+            send_verification_code(email, code)
+        else:
+            db.execute(
+                "UPDATE email_verifications SET challenge_hash = ?, challenge_expires_at = ? "
+                "WHERE user_id = ?",
+                (challenge_hash, now + VERIFICATION_CHALLENGE_SECONDS, user_id),
+            )
+        return self._verification_cookie(challenge)
+
+    def _has_verification_challenge(self, row: sqlite3.Row) -> bool:
+        token = self._verification_token()
+        if not token or row["challenge_expires_at"] <= int(time.time()):
+            return False
+        actual = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(actual, row["challenge_hash"])
+
     def _api(self, method: str, path: str) -> None:
         if method == "GET" and path == "/api/health":
             return self._json(200, {"ok": True})
+        if method == "GET" and path == "/api/config":
+            return self._json(200, {"email_verification_required": REQUIRE_EMAIL_VERIFICATION})
         with database(self.server.db_path) as db:
             if method == "POST" and path == "/api/register":
                 return self._register(db)
@@ -518,6 +671,10 @@ class CampusHandler(BaseHTTPRequestHandler):
                 return self._login(db)
             if method == "POST" and path == "/api/logout":
                 return self._logout(db)
+            if REQUIRE_EMAIL_VERIFICATION and method == "POST" and path == "/api/verify-email":
+                return self._verify_email(db)
+            if REQUIRE_EMAIL_VERIFICATION and method == "POST" and path == "/api/resend-verification":
+                return self._resend_verification(db)
             user = self._require_user(db)
             if method == "GET" and path == "/api/me":
                 return self._json(200, {"user": public_user(user)})
@@ -587,7 +744,7 @@ class CampusHandler(BaseHTTPRequestHandler):
     def _register(self, db: sqlite3.Connection) -> None:
         body = self._body()
         name = clean_text(body.get("name"), "name", 80)
-        email = clean_identifier(body.get("email"))
+        email = clean_account_email(body.get("email"))
         password = body.get("password")
         if not isinstance(password, str) or not 8 <= len(password) <= 128:
             raise ApiError(400, "Password must be 8 to 128 characters.")
@@ -598,20 +755,81 @@ class CampusHandler(BaseHTTPRequestHandler):
             (name, email, password_hash(password), now_iso()),
         )
         user = db.execute("SELECT * FROM users WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        if REQUIRE_EMAIL_VERIFICATION:
+            challenge_cookie = self._begin_verification(db, user["id"], email)
+            return self._json(202, {"verification_required": True, "email": email}, cookie=challenge_cookie)
         cookie = self._make_session(db, user["id"])
         self._json(201, {"user": public_user(user)}, cookie=cookie)
 
     def _login(self, db: sqlite3.Connection) -> None:
         body = self._body()
-        email = clean_identifier(body.get("email"))
+        email = clean_account_email(body.get("email"))
         password = body.get("password")
         if not isinstance(password, str):
             raise ApiError(400, "password must be text.")
         user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if user is None or not verify_password(password, user["password_hash"]):
             raise ApiError(401, "Email or password is incorrect.")
+        if REQUIRE_EMAIL_VERIFICATION and user["email_verified_at"] is None:
+            challenge_cookie = self._begin_verification(db, user["id"], email)
+            return self._json(403, {
+                "verification_required": True, "email": email,
+                "error": "Verify your email before signing in.",
+            }, cookie=challenge_cookie)
         cookie = self._make_session(db, user["id"])
         self._json(200, {"user": public_user(user)}, cookie=cookie)
+
+    def _verify_email(self, db: sqlite3.Connection) -> None:
+        body = self._body()
+        email = clean_account_email(body.get("email"))
+        code = body.get("code")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise ApiError(400, "Enter the six-digit verification code.")
+        db.execute("BEGIN IMMEDIATE")
+        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        verification = None if user is None else db.execute(
+            "SELECT * FROM email_verifications WHERE user_id = ?", (user["id"],)
+        ).fetchone()
+        if user is None or user["email_verified_at"] is not None or verification is None:
+            raise ApiError(400, "Invalid or expired verification code.")
+        if not self._has_verification_challenge(verification):
+            raise ApiError(400, "Invalid or expired verification code.")
+        if verification["attempts"] >= VERIFICATION_MAX_ATTEMPTS:
+            raise ApiError(429, "Too many attempts. Request another code later.")
+        if verification["code_expires_at"] <= int(time.time()):
+            raise ApiError(400, "Invalid or expired verification code.")
+        if not verify_password(code, verification["code_hash"]):
+            db.execute(
+                "UPDATE email_verifications SET attempts = attempts + 1 WHERE user_id = ?",
+                (user["id"],),
+            )
+            return self._json(400, {"error": "Invalid or expired verification code."})
+        db.execute("UPDATE users SET email_verified_at = ? WHERE id = ?", (now_iso(), user["id"]))
+        db.execute("DELETE FROM email_verifications WHERE user_id = ?", (user["id"],))
+        db.execute("DELETE FROM sessions WHERE user_id = ?", (user["id"],))
+        updated = db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+        session_cookie = self._make_session(db, user["id"])
+        self._json(200, {"user": public_user(updated)}, cookie=[
+            session_cookie, self._verification_cookie("", max_age=0),
+        ])
+
+    def _resend_verification(self, db: sqlite3.Connection) -> None:
+        body = self._body()
+        response = {"ok": True, "message": "If this address needs verification, a code will be sent."}
+        try:
+            email = clean_account_email(body.get("email"))
+        except ApiError:
+            return self._json(200, response)
+        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        verification = None if user is None else db.execute(
+            "SELECT * FROM email_verifications WHERE user_id = ?", (user["id"],)
+        ).fetchone()
+        if user is None or user["email_verified_at"] is not None or verification is None:
+            return self._json(200, response)
+        if not self._has_verification_challenge(verification):
+            return self._json(200, response)
+        challenge_cookie = self._begin_verification(db, user["id"], email)
+        self._json(200, response, cookie=challenge_cookie)
 
     def _logout(self, db: sqlite3.Connection) -> None:
         token = self._session_token()
@@ -1207,6 +1425,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8766, help="Port to listen on (default: 8766)")
     parser.add_argument("--db", type=Path, default=ROOT / "data" / "campus.db", help="SQLite database path")
     args = parser.parse_args()
+    check_verification_configuration(args.host)
     init_db(args.db)
     server = ThreadingHTTPServer((args.host, args.port), CampusHandler)
     server.daemon_threads = True
