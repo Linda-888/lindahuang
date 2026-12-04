@@ -24,6 +24,7 @@ let calendarDrag = null;
 let suppressCalendarClickUntil = 0;
 let clubCatalogPromise = null;
 let clubRenderTimer = null;
+let authGeneration = 0;
 
 const state = {
   me: null,
@@ -61,6 +62,14 @@ function node(tag, className = '', textValue = '') {
 
 function messageText(error) {
   return error?.message || 'Something went wrong. Please try again.';
+}
+
+function authStamp() {
+  return { generation: authGeneration, userId: state.me?.id ?? null };
+}
+
+function isCurrentAuth(stamp) {
+  return stamp.userId !== null && stamp.generation === authGeneration && state.me?.id === stamp.userId;
 }
 
 async function request(path, method = 'GET', body) {
@@ -257,6 +266,7 @@ function renderClubList(id, interests, limit) {
 }
 
 function renderClubSuggestions() {
+  renderClubList('guest-clubs-list', parsedList(byId('guest-interests').value), 4);
   renderClubList('profile-clubs-list', [...parsedList(byId('hobbies-input').value), ...parsedList(byId('activities-input').value)], 4);
   renderClubList('match-clubs-list', [...(state.me?.hobbies || []), ...(state.me?.activities || [])], 3);
 }
@@ -281,38 +291,106 @@ function setAuthMode(mode) {
   formError('auth-error');
 }
 
-function showSignedOut() {
+function showGuestScreen() {
+  authGeneration += 1;
+  byId('auth-password').value = '';
+  byId('guest-screen').hidden = false;
+  byId('auth-screen').hidden = true;
+  byId('app-screen').hidden = true;
+  byId('guest-actions').hidden = false;
+  byId('account-actions').hidden = true;
+  renderClubSuggestions();
+}
+
+function showAuthScreen(mode) {
+  authGeneration += 1;
+  setAuthMode(mode);
+  byId('guest-screen').hidden = true;
+  byId('auth-screen').hidden = false;
+  byId('app-screen').hidden = true;
+  byId('guest-actions').hidden = false;
+  byId('account-actions').hidden = true;
+  byId(mode === 'register' ? 'auth-name' : 'auth-email').focus();
+}
+
+function showSignedOut({ clearGuest = false } = {}) {
+  authGeneration += 1;
   state.me = null;
   state.match = null;
+  state.invitations = { incoming: [], outgoing: [] };
+  state.events = [];
+  state.activeEventId = null;
+  state.eventDetail = null;
+  state.connections = [];
+  state.conversations = [];
+  state.view = 'match';
   state.activeConversationId = null;
+  state.lastMessagesKey = '';
   state.plans = [];
   state.plansConversationId = null;
+  state.planFormOpen = false;
   state.planDraft = null;
   state.lastPlansKey = '';
   state.pendingPlanCount = 0;
   state.planCountKnown = false;
   state.chatDrafts.clear();
+  state.availability = [];
+  byId('hobbies-input').value = '';
+  byId('activities-input').value = '';
+  byId('guide-input').value = '';
+  byId('event-name').value = '';
+  byId('event-code').value = '';
+  byId('account-name').textContent = '';
+  byId('sidebar-greeting').textContent = '';
+  byId('incoming-count').textContent = '';
+  byId('outgoing-count').textContent = '';
+  formError('profile-error');
+  if (clearGuest) byId('guest-interests').value = '';
+  for (const id of ['match-content', 'incoming-list', 'outgoing-list', 'event-list', 'event-detail', 'connections-list', 'conversation-list', 'chat-panel', 'guide-messages']) {
+    byId(id).replaceChildren();
+  }
+  for (const view of document.querySelectorAll('.view')) view.hidden = view.id !== 'view-match';
+  for (const button of document.querySelectorAll('.nav-button')) {
+    const active = button.dataset.view === 'match';
+    button.classList.toggle('is-active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  renderAvailability();
+  renderCalendar();
   byId('plan-count').hidden = true;
   byId('plan-count').textContent = '';
+  byId('invite-count').hidden = true;
+  byId('invite-count').textContent = '';
   byId('messages-nav').setAttribute('aria-label', 'Messages');
-  byId('auth-screen').hidden = false;
-  byId('app-screen').hidden = true;
-  byId('account-actions').hidden = true;
+  byId('notice').hidden = true;
+  showGuestScreen();
 }
 
-async function showSignedIn(user) {
+async function showSignedIn(user, { guestInterests = [] } = {}) {
+  authGeneration += 1;
   state.me = user;
+  byId('guest-screen').hidden = true;
   byId('auth-screen').hidden = true;
   byId('app-screen').hidden = false;
+  byId('guest-actions').hidden = true;
   byId('account-actions').hidden = false;
   byId('account-name').textContent = user.name;
   byId('sidebar-greeting').textContent = `Hi, ${firstName(user.name)}. Let's find your people.`;
   fillProfile(user);
+  if (guestInterests.length) {
+    const existing = parsedList(byId('hobbies-input').value);
+    byId('hobbies-input').value = parsedList([...existing, ...guestInterests].join(', ')).join(', ');
+    renderClubSuggestions();
+  }
+  byId('guest-interests').value = '';
   loadClubCatalog();
+  const stamp = authStamp();
   await Promise.allSettled([loadInvitations(), loadConversations()]);
+  if (!isCurrentAuth(stamp)) return;
   if (!hasCompleteProfile()) {
     showView('profile');
-    notice('Add your interests and some free time to find a match.');
+    notice(guestInterests.length ? 'Your interests are ready below. Add free time, then save.' : 'Add your interests and some free time to find a match.');
   } else {
     showView('match');
   }
@@ -600,16 +678,19 @@ async function saveProfile(event) {
     return;
   }
   formError('profile-error');
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const button = byId('save-profile');
   button.disabled = true;
   try {
     const data = await request('/api/profile', 'PATCH', { hobbies, activities, availability: state.availability });
+    if (!isCurrentAuth(stamp)) return;
     state.me = data.user;
     fillProfile(data.user);
     notice('Profile saved. Looking for your match!');
     showView('match');
   } catch (error) {
-    formError('profile-error', messageText(error));
+    if (isCurrentAuth(stamp)) formError('profile-error', messageText(error));
   } finally {
     button.disabled = false;
   }
@@ -630,7 +711,8 @@ function emptyState(title, description, buttonText, onClick) {
 }
 
 async function loadMatch() {
-  if (!state.me) return;
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const target = byId('match-content');
   if (!hasCompleteProfile()) {
     state.match = null;
@@ -639,6 +721,7 @@ async function loadMatch() {
   }
   target.replaceChildren(node('div', 'small-empty', 'Looking for a shared interest and a shared time…'));
   const data = await request('/api/match');
+  if (!isCurrentAuth(stamp)) return;
   state.match = data.match;
   renderMatch();
 }
@@ -729,6 +812,8 @@ function renderMatch() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (send.hidden) return;
+    const stamp = authStamp();
+    if (!isCurrentAuth(stamp)) return;
     send.disabled = true;
     try {
       await request('/api/invitations', 'POST', {
@@ -739,12 +824,15 @@ function renderMatch() {
         end: match.overlap.end,
         message: messageInput.value.trim(),
       });
+      if (!isCurrentAuth(stamp)) return;
       notice(`Invitation sent to ${firstName(match.name)}.`);
       await loadInvitations();
-      renderMatch();
+      if (isCurrentAuth(stamp)) renderMatch();
     } catch (error) {
-      notice(messageText(error), true);
-      send.disabled = false;
+      if (isCurrentAuth(stamp)) {
+        notice(messageText(error), true);
+        send.disabled = false;
+      }
     }
   });
   body.append(form);
@@ -767,12 +855,14 @@ function statusChip(status) {
 }
 
 async function loadEvents() {
-  if (!state.me) return;
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   byId('event-list').replaceChildren(node('div', 'small-empty', 'Loading your events…'));
   const [eventsData, connectionsData] = await Promise.all([
     request('/api/events'),
     request('/api/meet-again'),
   ]);
+  if (!isCurrentAuth(stamp)) return;
   state.events = eventsData.events;
   state.connections = connectionsData.connections;
   if (!state.events.some((event) => event.id === state.activeEventId)) {
@@ -807,9 +897,11 @@ function renderEventList() {
 }
 
 async function loadEventDetail(id) {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   byId('event-detail').replaceChildren(node('div', 'small-empty', 'Loading the people at this event…'));
   const detail = await request(`/api/events/${id}`);
-  if (state.activeEventId !== id) return;
+  if (!isCurrentAuth(stamp) || state.activeEventId !== id) return;
   state.eventDetail = detail;
   renderEventDetail();
 }
@@ -863,21 +955,29 @@ function renderEventDetail() {
 }
 
 async function chooseMeetAgain(eventId, personId, name, button) {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   button.disabled = true;
   try {
     const data = await request(`/api/events/${eventId}/meet-again`, 'POST', { to_user_id: personId });
+    if (!isCurrentAuth(stamp)) return;
     notice(data.status === 'mutual'
       ? `You and ${firstName(name)} both want to meet again. You can chat now.`
       : 'Saved privately. A connection appears only if they choose you too.');
     await Promise.all([loadEventDetail(eventId), loadConnections(), loadConversations()]);
   } catch (error) {
-    notice(messageText(error), true);
-    button.disabled = false;
+    if (isCurrentAuth(stamp)) {
+      notice(messageText(error), true);
+      button.disabled = false;
+    }
   }
 }
 
 async function loadConnections() {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const data = await request('/api/meet-again');
+  if (!isCurrentAuth(stamp)) return;
   state.connections = data.connections;
   renderConnections();
 }
@@ -913,18 +1013,21 @@ function renderConnections() {
 
 async function createEvent(event) {
   event.preventDefault();
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const form = byId('create-event-form');
   if (!form.reportValidity()) return;
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
     const data = await request('/api/events', 'POST', { name: byId('event-name').value.trim() });
+    if (!isCurrentAuth(stamp)) return;
     byId('event-name').value = '';
     state.activeEventId = data.event.id;
     notice('Event space created. Share its code with people who were there.');
     await Promise.all([loadEvents(), loadConversations()]);
   } catch (error) {
-    notice(messageText(error), true);
+    if (isCurrentAuth(stamp)) notice(messageText(error), true);
   } finally {
     button.disabled = false;
   }
@@ -932,26 +1035,32 @@ async function createEvent(event) {
 
 async function joinEvent(event) {
   event.preventDefault();
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const form = byId('join-event-form');
   if (!form.reportValidity()) return;
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
     const data = await request('/api/events/join', 'POST', { code: byId('event-code').value.trim().toUpperCase() });
+    if (!isCurrentAuth(stamp)) return;
     byId('event-code').value = '';
     state.activeEventId = data.event.id;
     notice(`Joined ${data.event.name}.`);
     await Promise.all([loadEvents(), loadConversations()]);
   } catch (error) {
-    notice(messageText(error), true);
+    if (isCurrentAuth(stamp)) notice(messageText(error), true);
   } finally {
     button.disabled = false;
   }
 }
 
 async function loadInvitations() {
-  if (!state.me) return;
-  state.invitations = await request('/api/invitations');
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
+  const data = await request('/api/invitations');
+  if (!isCurrentAuth(stamp)) return;
+  state.invitations = data;
   renderInvitations();
   const pending = state.invitations.incoming.filter((item) => item.status === 'pending').length;
   byId('invite-count').hidden = !pending;
@@ -1009,21 +1118,28 @@ function inviteCard(invitation, incoming) {
 }
 
 async function respondToInvitation(id, accept, acceptButton, declineButton) {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   acceptButton.disabled = declineButton.disabled = true;
   try {
     const data = await request(`/api/invitations/${id}/respond`, 'POST', { accept });
+    if (!isCurrentAuth(stamp)) return;
     notice(accept ? 'Invitation accepted. You can chat now.' : 'Invitation declined.');
     await Promise.all([loadInvitations(), loadConversations()]);
-    if (accept && data.conversation?.id) openConversation(data.conversation.id);
+    if (isCurrentAuth(stamp) && accept && data.conversation?.id) openConversation(data.conversation.id);
   } catch (error) {
-    notice(messageText(error), true);
-    acceptButton.disabled = declineButton.disabled = false;
+    if (isCurrentAuth(stamp)) {
+      notice(messageText(error), true);
+      acceptButton.disabled = declineButton.disabled = false;
+    }
   }
 }
 
 async function loadConversations() {
-  if (!state.me) return;
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const data = await request('/api/conversations');
+  if (!isCurrentAuth(stamp)) return;
   state.conversations = data.conversations;
   updatePlanBadge(data.pending_plan_count || 0);
   if (!state.conversations.some((item) => item.id === state.activeConversationId)) {
@@ -1105,11 +1221,12 @@ function openConversation(id) {
 
 async function loadPlans() {
   const id = state.activeConversationId;
-  if (id === null) return;
+  const stamp = authStamp();
+  if (id === null || !isCurrentAuth(stamp)) return;
   const conversation = state.conversations.find((item) => item.id === id);
   if (conversation?.source === 'event_group') return;
   const data = await request(`/api/conversations/${encodeURIComponent(id)}/plans`);
-  if (state.activeConversationId !== id) return;
+  if (!isCurrentAuth(stamp) || state.activeConversationId !== id) return;
   state.plans = data.plans;
   state.plansConversationId = id;
   const key = JSON.stringify({
@@ -1224,6 +1341,8 @@ function buildPlanForm(conversation) {
   for (const input of [activityInput, dayInput, startInput, endInput]) input.addEventListener('input', rememberDraft);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const stamp = authStamp();
+    if (!isCurrentAuth(stamp)) return;
     if (!form.reportValidity()) return;
     rememberDraft();
     if (startInput.value >= endInput.value) {
@@ -1237,15 +1356,18 @@ function buildPlanForm(conversation) {
         activity: activityInput.value.trim(), day: dayInput.value,
         start: startInput.value, end: endInput.value,
       });
+      if (!isCurrentAuth(stamp)) return;
       state.planFormOpen = false;
       state.planDraft = null;
       state.lastPlansKey = '';
       notice(`Plan sent to ${firstName(conversation.other_user.name)}.`);
       await loadConversations();
     } catch (failure) {
-      error.textContent = messageText(failure);
-      error.hidden = false;
-      send.disabled = false;
+      if (isCurrentAuth(stamp)) {
+        error.textContent = messageText(failure);
+        error.hidden = false;
+        send.disabled = false;
+      }
     }
   });
   return form;
@@ -1275,19 +1397,26 @@ function buildPlanCard(plan, conversation) {
 }
 
 async function respondToPlan(id, accept, acceptButton, declineButton) {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   acceptButton.disabled = declineButton.disabled = true;
   try {
     await request(`/api/plans/${id}/respond`, 'POST', { accept });
+    if (!isCurrentAuth(stamp)) return;
     state.lastPlansKey = '';
     notice(accept ? 'Plan accepted.' : 'Plan declined.');
     await loadConversations();
   } catch (failure) {
-    notice(messageText(failure), true);
-    acceptButton.disabled = declineButton.disabled = false;
+    if (isCurrentAuth(stamp)) {
+      notice(messageText(failure), true);
+      acceptButton.disabled = declineButton.disabled = false;
+    }
   }
 }
 
 async function loadMessages() {
+  const stamp = authStamp();
+  if (!isCurrentAuth(stamp)) return;
   const panel = byId('chat-panel');
   const conversation = state.conversations.find((item) => item.id === state.activeConversationId);
   if (!conversation) {
@@ -1298,6 +1427,7 @@ async function loadMessages() {
     return;
   }
   const data = await request(`/api/conversations/${conversation.id}/messages`);
+  if (!isCurrentAuth(stamp) || state.activeConversationId !== conversation.id) return;
   const groupDetails = conversation.source === 'event_group' ? `:${conversation.title}:${conversation.member_count}` : '';
   const key = `${conversation.id}${groupDetails}:${data.messages.map((item) => item.id).join(',')}`;
   if (key === state.lastMessagesKey) return;
@@ -1353,19 +1483,24 @@ function renderMessages(conversation, messages) {
   form.append(input, send);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    const stamp = authStamp();
+    if (!isCurrentAuth(stamp)) return;
     const body = input.value.trim();
     if (!body) return;
     send.disabled = true;
     try {
       await request(`/api/conversations/${conversation.id}/messages`, 'POST', { body });
+      if (!isCurrentAuth(stamp)) return;
       input.value = '';
       state.chatDrafts.delete(conversation.id);
       state.lastMessagesKey = '';
       await loadMessages();
       await loadConversations();
     } catch (error) {
-      notice(messageText(error), true);
-      send.disabled = false;
+      if (isCurrentAuth(stamp)) {
+        notice(messageText(error), true);
+        send.disabled = false;
+      }
     }
   });
   panel.append(form);
@@ -1378,30 +1513,43 @@ async function handleAuth(event) {
   formError('auth-error');
   const form = byId('auth-form');
   if (!form.reportValidity()) return;
+  const generation = authGeneration;
+  const mode = state.authMode;
   const button = byId('auth-submit');
   button.disabled = true;
   const email = byId('auth-email').value.trim();
   const password = byId('auth-password').value;
-  const body = state.authMode === 'register' ? { name: byId('auth-name').value.trim(), email, password } : { email, password };
+  const body = mode === 'register' ? { name: byId('auth-name').value.trim(), email, password } : { email, password };
   try {
-    const data = await request(state.authMode === 'register' ? '/api/register' : '/api/login', 'POST', body);
+    const data = await request(mode === 'register' ? '/api/register' : '/api/login', 'POST', body);
+    if (generation !== authGeneration) return;
+    const guestInterests = mode === 'register' ? parsedList(byId('guest-interests').value) : [];
     form.reset();
-    await showSignedIn(data.user);
+    await showSignedIn(data.user, { guestInterests });
   } catch (error) {
-    formError('auth-error', messageText(error));
+    if (generation === authGeneration) formError('auth-error', messageText(error));
   } finally {
     button.disabled = false;
   }
 }
 
 async function init() {
+  byId('header-signin').addEventListener('click', () => showAuthScreen('login'));
+  byId('guest-find-people').addEventListener('click', () => showAuthScreen('register'));
+  byId('auth-back').addEventListener('click', showGuestScreen);
+  byId('guest-interests').addEventListener('input', scheduleClubSuggestions);
   byId('register-tab').addEventListener('click', () => setAuthMode('register'));
   byId('login-tab').addEventListener('click', () => setAuthMode('login'));
   byId('auth-form').addEventListener('submit', handleAuth);
   byId('logout-button').addEventListener('click', async () => {
-    try { await request('/api/logout', 'POST'); }
-    catch (error) { notice(messageText(error), true); }
-    showSignedOut();
+    const stamp = authStamp();
+    if (!isCurrentAuth(stamp)) return;
+    try {
+      await request('/api/logout', 'POST');
+      if (isCurrentAuth(stamp)) showSignedOut({ clearGuest: true });
+    } catch (error) {
+      if (isCurrentAuth(stamp)) notice(messageText(error), true);
+    }
   });
   for (const button of document.querySelectorAll('.nav-button')) button.addEventListener('click', () => showView(button.dataset.view));
   byId('add-slot').addEventListener('click', addAvailability);
@@ -1417,12 +1565,14 @@ async function init() {
   byId('create-event-form').addEventListener('submit', createEvent);
   byId('join-event-form').addEventListener('submit', joinEvent);
   setAuthMode('register');
+  showSignedOut();
+  loadClubCatalog();
+  const initialGeneration = authGeneration;
   try {
     const data = await request('/api/me');
-    await showSignedIn(data.user);
+    if (initialGeneration === authGeneration) await showSignedIn(data.user);
   } catch (error) {
-    showSignedOut();
-    if (error.status !== 401) notice(messageText(error), true);
+    if (initialGeneration === authGeneration && error.status !== 401) notice(messageText(error), true);
   }
   setInterval(() => {
     if (state.me && state.view === 'messages' && state.activeConversationId) loadMessages().catch(() => {});

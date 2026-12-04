@@ -34,7 +34,6 @@ MAX_JSON_BYTES = 32 * 1024
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 DAY_INDEX = {day: index for index, day in enumerate(DAYS)}
 TIME_RE = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 STATIC_SUFFIXES = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".ico"}
 
 
@@ -246,6 +245,13 @@ def clean_text(value, label: str, maximum: int, *, allow_newlines: bool = False,
     if any(ord(char) < 32 and not (allow_newlines and char in "\n\r\t") for char in result):
         raise ApiError(400, f"{label} contains invalid characters.")
     return result
+
+
+def clean_identifier(value) -> str:
+    identifier = clean_text(value, "sign-in name", 254).casefold()
+    if "@" not in identifier:
+        raise ApiError(400, "Include @ in your sign-in name.")
+    return identifier
 
 
 def clean_interests(value, label: str) -> list[str]:
@@ -581,10 +587,8 @@ class CampusHandler(BaseHTTPRequestHandler):
     def _register(self, db: sqlite3.Connection) -> None:
         body = self._body()
         name = clean_text(body.get("name"), "name", 80)
-        email = clean_text(body.get("email"), "email", 254).casefold()
+        email = clean_identifier(body.get("email"))
         password = body.get("password")
-        if not EMAIL_RE.fullmatch(email):
-            raise ApiError(400, "Enter a valid email address.")
         if not isinstance(password, str) or not 8 <= len(password) <= 128:
             raise ApiError(400, "Password must be 8 to 128 characters.")
         if db.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
@@ -599,7 +603,7 @@ class CampusHandler(BaseHTTPRequestHandler):
 
     def _login(self, db: sqlite3.Connection) -> None:
         body = self._body()
-        email = clean_text(body.get("email"), "email", 254).casefold()
+        email = clean_identifier(body.get("email"))
         password = body.get("password")
         if not isinstance(password, str):
             raise ApiError(400, "password must be text.")

@@ -39,6 +39,29 @@ a { color: inherit; }
 .notice { position: fixed; z-index: 20; top: 92px; right: 24px; max-width: min(400px, calc(100vw - 48px)); padding: 14px 18px; color: white; background: var(--green); border-radius: 13px; box-shadow: var(--shadow); font-size: 14px; line-height: 1.5; }
 .notice.is-error { background: #a64436; }
 
+.guest-screen { min-height: calc(100vh - 83px); padding: clamp(40px, 6vw, 82px) clamp(22px, 6vw, 90px); display: grid; grid-template-columns: minmax(0, .9fr) minmax(360px, 1.1fr); align-items: start; gap: clamp(28px, 5vw, 70px); }
+.guest-intro { max-width: 560px; padding-top: 20px; }
+.guest-intro .eyebrow { margin-bottom: 18px; }
+.guest-intro h1 { margin: 0; font-size: clamp(43px, 5.2vw, 69px); line-height: 1.06; letter-spacing: -.07em; }
+.guest-intro h1 em { color: var(--green); font-family: Georgia, "Times New Roman", serif; font-weight: 400; }
+.guest-intro > p:last-child { max-width: 500px; margin: 22px 0 0; color: var(--muted); font-size: 16px; line-height: 1.65; }
+.guest-explore { min-width: 0; padding: clamp(22px, 3vw, 32px); border: 1px solid var(--line); border-radius: 23px; background: var(--white); box-shadow: var(--shadow); }
+.guest-explore h2 { margin: 0 0 18px; font-size: 24px; letter-spacing: -.04em; }
+.guest-explore label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 750; }
+.guest-explore textarea { width: 100%; min-height: 95px; padding: 12px 13px; border: 1px solid #d8e0d5; border-radius: 10px; resize: vertical; line-height: 1.5; }
+.guest-explore textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(35,87,68,.12); outline: none; }
+.guest-help { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.guest-explore .club-panel { margin-top: 19px; }
+.guest-connect { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 18px; padding: 17px; border-radius: 14px; background: var(--mint); }
+.guest-connect strong { display: block; font-size: 13px; }
+.guest-connect p { margin: 5px 0 0; color: #506b58; font-size: 11px; line-height: 1.5; }
+.guest-connect .button { flex: none; white-space: nowrap; }
+.guest-paths { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 920px; }
+.guest-paths > div { padding: 17px 19px; border-left: 3px solid #bed8c3; background: #eef4ea; }
+.guest-paths span { display: inline-block; width: 27px; color: var(--green); font-size: 18px; }
+.guest-paths strong { font-size: 13px; }
+.guest-paths p { margin: 7px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+
 .auth-screen { min-height: calc(100vh - 83px); padding: clamp(45px, 8vw, 110px) clamp(22px, 7vw, 110px); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(350px, .85fr); align-items: center; gap: clamp(35px, 9vw, 140px); overflow: hidden; position: relative; }
 .auth-screen::before { content: ''; position: absolute; width: 520px; height: 520px; background: #eaf1dd; border-radius: 50%; left: -225px; bottom: -390px; z-index: -1; }
 .auth-intro { max-width: 670px; }
@@ -58,6 +81,7 @@ a { color: inherit; }
 .example-arrow { margin-left: auto; color: var(--green); font-size: 24px; }
 .auth-card { width: 100%; max-width: 480px; padding: clamp(25px, 4vw, 42px); background: var(--white); border: 1px solid var(--line); border-radius: 26px; box-shadow: var(--shadow); }
 .auth-card .card-kicker { margin-bottom: 9px; }
+.auth-back { margin: -8px 0 15px; }
 .auth-card h2 { margin: 0 0 25px; font-size: 32px; letter-spacing: -.05em; }
 .auth-switch { display: flex; gap: 4px; padding: 4px; margin-bottom: 26px; background: #f0f3ec; border-radius: 12px; }
 .switch-button { flex: 1; padding: 10px 8px; border: none; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; }
@@ -68,6 +92,7 @@ a { color: inherit; }
 .field textarea { min-height: 92px; resize: vertical; line-height: 1.5; }
 .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(35,87,68,.12); }
 .field input::placeholder, .field textarea::placeholder { color: #9ba79e; }
+.field-help { margin: -2px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .button { display: inline-flex; justify-content: center; align-items: center; gap: 18px; min-height: 47px; padding: 11px 18px; border-radius: 11px; border: 1px solid transparent; font-size: 13px; font-weight: 750; transition: transform .15s, background .15s; }
 .button:hover:not(:disabled) { transform: translateY(-2px); }
 .button-primary { background: var(--green); color: white; }
@@ -308,6 +333,9 @@ a { color: inherit; }
 .slot-fields .button { margin-bottom: 0; white-space: nowrap; }
 
 @media (max-width: 1000px) {
+  .guest-screen { grid-template-columns: 1fr; gap: 24px; padding: 42px 35px; }
+  .guest-intro { padding-top: 0; }
+  .guest-explore { max-width: 720px; }
   .auth-screen { grid-template-columns: 1fr 1fr; gap: 35px; padding: 50px 35px; }
   .auth-intro h1 { font-size: 52px; }
   .app-layout { grid-template-columns: 210px minmax(0, 1fr); }
@@ -320,6 +348,10 @@ a { color: inherit; }
   .site-header { min-height: 66px; padding: 0 18px; }
   .header-label { display: none; }
   .account-name { display: none; }
+  .guest-screen { min-height: calc(100vh - 66px); padding: 35px 18px 60px; }
+  .guest-intro h1 { font-size: clamp(39px, 8vw, 55px); }
+  .guest-intro > p:last-child { font-size: 14px; }
+  .guest-explore { padding: 21px; }
   .auth-screen { min-height: calc(100vh - 66px); grid-template-columns: 1fr; padding: 39px 20px 70px; gap: 29px; }
   .auth-intro h1 { max-width: 510px; font-size: clamp(42px, 8vw, 60px); }
   .auth-intro > p { margin: 18px 0 22px; font-size: 15px; }
@@ -354,6 +386,8 @@ a { color: inherit; }
   .availability-calendar { grid-template-columns: 53px repeat(7, minmax(54px, 1fr)); min-width: 431px; }
 }
 @media (max-width: 460px) {
+  .guest-paths { grid-template-columns: 1fr; }
+  .guest-connect { align-items: flex-start; flex-direction: column; }
   .auth-card { padding: 23px; }
   .brand { font-size: 21px; }
   .match-card-top, .match-card-body { padding: 22px; }

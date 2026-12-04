@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f2">
-  <title>Together — find someone to do it with</title>
+  <title>Together — explore clubs and meet people</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
@@ -16,6 +16,9 @@
         <span>together<span class="brand-dot">.</span></span>
       </a>
       <span class="header-label">Find your people, one plan at a time.</span>
+      <div id="guest-actions" class="account-actions">
+        <button id="header-signin" class="text-button" type="button">Sign in</button>
+      </div>
       <div id="account-actions" class="account-actions" hidden>
         <span id="account-name" class="account-name"></span>
         <button id="logout-button" class="text-button" type="button">Sign out</button>
@@ -24,7 +27,30 @@
 
     <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
-    <main id="auth-screen" class="auth-screen">
+    <main id="guest-screen" class="guest-screen">
+      <section class="guest-intro" aria-labelledby="guest-title">
+        <p class="eyebrow"><span class="eyebrow-spark" aria-hidden="true">✳</span> Start with what you like</p>
+        <h1 id="guest-title">Find clubs around <em>your interests.</em></h1>
+        <p>Try a few hobbies or activities. You can explore club ideas now and make an account when you’re ready to connect with people.</p>
+      </section>
+      <section class="guest-explore" aria-labelledby="guest-explore-title">
+        <h2 id="guest-explore-title">What do you like doing?</h2>
+        <label for="guest-interests">Hobbies and activities</label>
+        <textarea id="guest-interests" rows="3" placeholder="Badminton, photography, hiking" aria-describedby="guest-interest-help"></textarea>
+        <p id="guest-interest-help" class="guest-help">Separate interests with commas. Club ideas update as you type.</p>
+        <section class="club-panel" aria-labelledby="guest-clubs-title">
+          <div class="club-panel-heading"><h3 id="guest-clubs-title">Illinois clubs you might like</h3><p>Explore the club pages that match what you entered.</p></div>
+          <div id="guest-clubs-list" aria-live="polite"></div>
+        </section>
+        <div class="guest-connect"><div><strong>Want to meet someone to do it with?</strong><p>Save your interests, add times you’re free, then send an invitation or join an event conversation.</p></div><button id="guest-find-people" class="button button-primary" type="button">Find people <span aria-hidden="true">↗</span></button></div>
+      </section>
+      <section class="guest-paths" aria-label="Ways to connect after creating an account">
+        <div><span aria-hidden="true">✳</span><strong>Find a person</strong><p>With an account, see one student with a shared interest and a time you’re both free.</p></div>
+        <div><span aria-hidden="true">♡</span><strong>Meet again</strong><p>With an account, join an event space to chat as a group or reconnect with someone you met.</p></div>
+      </section>
+    </main>
+
+    <main id="auth-screen" class="auth-screen" hidden>
       <section class="auth-intro" aria-labelledby="intro-title">
         <div class="eyebrow"><span class="eyebrow-spark" aria-hidden="true">✳</span> Make a plan. Make a connection.</div>
         <h1 id="intro-title">Good company starts with <em>doing something.</em></h1>
@@ -36,6 +62,7 @@
         </div>
       </section>
       <section class="auth-card" aria-labelledby="auth-title">
+        <button id="auth-back" class="text-button auth-back" type="button">← Explore clubs</button>
         <p class="card-kicker">Your next campus connection</p>
         <h2 id="auth-title">Get started</h2>
         <div class="auth-switch" role="group" aria-label="Account action">
@@ -48,8 +75,9 @@
             <input id="auth-name" name="name" type="text" autocomplete="name" maxlength="60" placeholder="Alex Chen" required>
           </div>
           <div class="field">
-            <label for="auth-email">Email</label>
-            <input id="auth-email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="alex@example.edu" required>
+            <label for="auth-email">Sign-in ID</label>
+            <input id="auth-email" name="email" type="text" inputmode="email" autocomplete="username" maxlength="254" pattern=".*@.*" title="Include @ in your sign-in ID" aria-describedby="auth-email-help" placeholder="alex@demo" required>
+            <p id="auth-email-help" class="field-help">For this class demo, any name with @ works. No real email needed.</p>
           </div>
           <div class="field">
             <label for="auth-password">Password</label>
@@ -58,7 +86,7 @@
           <p id="auth-error" class="field-error" role="alert" hidden></p>
           <button id="auth-submit" class="button button-primary button-full" type="submit">Create account <span aria-hidden="true">↗</span></button>
         </form>
-        <p class="auth-hint">To try matching and chat locally, create a second account in another browser or private window.</p>
+        <p class="auth-hint">An account lets you save interests, invite someone to join you, and take part in conversations.</p>
       </section>
     </main>
 

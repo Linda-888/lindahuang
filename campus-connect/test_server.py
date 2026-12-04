@@ -233,6 +233,36 @@ class CampusConnectAPITest(unittest.TestCase):
         self.assertEqual(me["user"]["hobbies"], profile["hobbies"])
         self.assertEqual(me["user"]["availability"], profile["availability"])
 
+    def test_class_demo_sign_in_name_accepts_at_without_domain_dot(self):
+        browser = Browser(self.base_url)
+        status, registered = browser.request(
+            "POST",
+            "/api/register",
+            {"name": "Alex", "email": "alex@demo", "password": "test-password-123"},
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(registered["user"]["email"], "alex@demo")
+
+        status, _ = browser.request("POST", "/api/logout")
+        self.assertEqual(status, 200)
+        fresh_browser = Browser(self.base_url)
+        status, signed_in = fresh_browser.request(
+            "POST", "/api/login", {"email": "alex@demo", "password": "test-password-123"}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(signed_in["user"]["id"], registered["user"]["id"])
+
+        status, invalid_registration = Browser(self.base_url).request(
+            "POST",
+            "/api/register",
+            {"name": "No At", "email": "alexdemo", "password": "test-password-123"},
+        )
+        self.assertEqual(status, 400, invalid_registration)
+        status, invalid_login = Browser(self.base_url).request(
+            "POST", "/api/login", {"email": "alexdemo", "password": "test-password-123"}
+        )
+        self.assertEqual(status, 400, invalid_login)
+
     def test_event_meet_again_is_private_until_both_choose(self):
         alex, alex_account = self.new_account("Alex")
         sam, sam_account = self.new_account("Sam")

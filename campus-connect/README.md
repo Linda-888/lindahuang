@@ -2,6 +2,8 @@
 
 A small working prototype for meeting students through things they want to do together. Students enter hobbies, activities, and time windows they are willing to share. The site suggests one person with a shared interest and overlapping free time. An invitation starts a conversation after the other student accepts.
 
+Visitors can explore club suggestions without signing in. An account is needed when they choose to save a profile, find people, or chat. For this class demo, a sign-in ID may be made up as long as it contains `@`; the site does not send or verify email.
+
 In the profile, students can drag on a weekly calendar, tap a 30-minute block, or enter exact free times below it.
 
 As students type hobbies or activities, the profile suggests matching clubs from a small verified Illinois catalog and links to their official pages. The match view shows the same suggestions after saving. For interests outside the catalog, the site links to the full OneIllinois directory.
