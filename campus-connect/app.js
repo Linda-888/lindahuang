@@ -4,6 +4,7 @@ const CALENDAR_START = 8 * 60;
 const CALENDAR_END = 22 * 60;
 const CALENDAR_STEP = 30;
 const MAX_AVAILABILITY_RANGES = 28;
+const CLUB_PAGE_SIZE = 12;
 const CLUB_SYNONYMS = [
   ['badminton', 'racquet sports', 'racket sports'],
   ['photography', 'photo', 'photos', 'camera'],
@@ -24,6 +25,8 @@ let calendarDrag = null;
 let suppressCalendarClickUntil = 0;
 let clubCatalogPromise = null;
 let clubRenderTimer = null;
+const clubBrowseAll = new Set();
+const clubVisibleCounts = new Map();
 let authGeneration = 0;
 
 const state = {
@@ -139,11 +142,16 @@ function parsedList(value) {
 
 function normalizeClubText(value) {
   return String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    .toLowerCase().replace(/&/g, ' and ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
 }
 
 function includesWholePhrase(text, phrase) {
   return Boolean(phrase) && (` ${text} `).includes(` ${phrase} `);
+}
+
+function clubTermMatches(text, term) {
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(term)) return text.includes(term);
+  return text.split(' ').some((word) => term.length < 3 ? word === term : word.startsWith(term));
 }
 
 function clubTagScore(interest, tag) {
@@ -159,14 +167,19 @@ function clubTagScore(interest, tag) {
 function rankClubs(clubs, interestItems) {
   const interests = [...new Map(interestItems.map((item) => [normalizeClubText(item), item.trim()])
     .filter(([normalized]) => normalized)).entries()];
+  if (!interests.length) return [];
   const ranked = [];
   for (const club of clubs) {
     const tags = club.tags.map(normalizeClubText).filter(Boolean);
+    const name = normalizeClubText(club.name);
+    const description = normalizeClubText(club.description);
     let score = 0;
     let best = null;
     for (const [normalized, original] of interests) {
       let match = 0;
       for (const tag of tags) match = Math.max(match, clubTagScore(normalized, tag));
+      match = Math.max(match, clubTagScore(normalized, name));
+      if (normalized.length >= 4 && includesWholePhrase(description, normalized)) match = Math.max(match, 3);
       score += match;
       if (match && (!best || match > best.score)) best = { interest: original, score: match };
     }
@@ -177,11 +190,55 @@ function rankClubs(clubs, interestItems) {
   return ranked;
 }
 
+function clubQueryScore(club, query) {
+  const phrase = normalizeClubText(query);
+  if (!phrase) return 0;
+  const name = normalizeClubText(club.name);
+  const tags = club.tags.map(normalizeClubText).filter(Boolean);
+  const description = normalizeClubText(club.description);
+  const fields = [name, ...tags, description];
+  const terms = phrase.split(' ');
+  if (!terms.every((term) => fields.some((field) => clubTermMatches(field, term)))) return 0;
+  let score = 1;
+  if (name === phrase) score += 120;
+  else if (includesWholePhrase(name, phrase)) score += 100;
+  else if (terms.every((term) => clubTermMatches(name, term))) score += 80;
+  if (tags.some((tag) => tag === phrase)) score += 70;
+  else if (tags.some((tag) => includesWholePhrase(tag, phrase))) score += 55;
+  else if (tags.some((tag) => terms.every((term) => clubTermMatches(tag, term)))) score += 40;
+  if (includesWholePhrase(description, phrase)) score += 15;
+  for (const term of terms) {
+    if (clubTermMatches(name, term)) score += 8;
+    else if (tags.some((tag) => clubTermMatches(tag, term))) score += 5;
+  }
+  return score;
+}
+
+function searchClubs(clubs, query, interestItems) {
+  const interestMatches = new Map(rankClubs(clubs, interestItems).map((result) => [result.club, result]));
+  const results = [];
+  for (const club of clubs) {
+    const queryScore = clubQueryScore(club, query);
+    if (!queryScore) continue;
+    const interestMatch = interestMatches.get(club);
+    results.push({ club, score: queryScore + Math.min(25, interestMatch?.score || 0), reason: interestMatch?.reason || '' });
+  }
+  results.sort((a, b) => b.score - a.score || a.club.name.localeCompare(b.club.name) || a.club.url.localeCompare(b.club.url));
+  return results;
+}
+
 function safeClubUrl(value) {
   try {
     const url = new URL(value);
     return ['https:', 'http:'].includes(url.protocol) ? url.href : null;
   } catch { return null; }
+}
+
+function isClubSearchFallback(value) {
+  try {
+    const url = new URL(value);
+    return url.hostname === 'one.illinois.edu' && url.pathname.replace(/\/$/, '') === '/club_signup' && url.searchParams.has('search');
+  } catch { return false; }
 }
 
 async function loadClubCatalog() {
@@ -197,6 +254,7 @@ async function loadClubCatalog() {
       if (!Array.isArray(data.clubs) || !safeClubUrl(data.browse_url)) throw new Error('Invalid club catalog.');
       state.clubCatalog = {
         browse_url: safeClubUrl(data.browse_url),
+        updated_at: typeof data.updated_at === 'string' ? data.updated_at : '',
         clubs: data.clubs.filter((club) =>
           club && typeof club.name === 'string' && typeof club.description === 'string' &&
           Array.isArray(club.tags) && club.tags.every((tag) => typeof tag === 'string') &&
@@ -223,14 +281,17 @@ function clubLink(url, label, className = '') {
 
 function renderClubList(id, interests, limit) {
   const target = byId(id);
+  const status = byId(id.replace('-clubs-list', '-clubs-status'));
+  const search = byId(id.replace('-clubs-list', '-club-search')).value.trim();
   target.replaceChildren();
   if (state.clubLoadState === 'idle' || state.clubLoadState === 'loading') {
-    target.append(node('p', 'club-message', 'Finding club ideas…'));
+    status.textContent = 'Loading the Illinois club directory…';
     return;
   }
   if (state.clubLoadState === 'error') {
+    status.textContent = 'The club directory could not load.';
     const message = node('div', 'club-message');
-    message.append(node('span', '', 'Club ideas are unavailable right now. '));
+    message.append(node('span', '', 'Club listings are unavailable right now. '));
     const retry = node('button', 'text-button', 'Try again');
     retry.type = 'button';
     retry.addEventListener('click', loadClubCatalog);
@@ -238,31 +299,82 @@ function renderClubList(id, interests, limit) {
     target.append(message);
     return;
   }
-  if (!interests.length) {
-    target.append(node('p', 'club-message', 'Add a hobby or activity to see club ideas.'));
-    return;
+  const browsingAll = clubBrowseAll.has(id) || !interests.length;
+  let results;
+  if (search) {
+    results = searchClubs(state.clubCatalog.clubs, search, interests);
+    status.textContent = `${results.length.toLocaleString()} ${results.length === 1 ? 'club' : 'clubs'} found for “${search}”${interests.length && results.some((result) => result.reason) ? '. Your interests help rank the results.' : '.'}`;
+  } else if (browsingAll) {
+    const ranked = rankClubs(state.clubCatalog.clubs, interests);
+    const rankedClubs = new Set(ranked.map((result) => result.club));
+    const remaining = state.clubCatalog.clubs.filter((club) => !rankedClubs.has(club))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.url.localeCompare(b.url))
+      .map((club) => ({ club, score: 0, reason: '' }));
+    results = [...ranked, ...remaining];
+    status.textContent = `Browse all ${results.length.toLocaleString()} Illinois clubs${ranked.length ? `, with ${ranked.length.toLocaleString()} interest matches first` : ''}.`;
+  } else {
+    results = rankClubs(state.clubCatalog.clubs, interests);
+    status.textContent = `${results.length.toLocaleString()} ${results.length === 1 ? 'club matches' : 'clubs match'} your interests.`;
   }
-  const results = rankClubs(state.clubCatalog.clubs, interests).slice(0, limit);
   if (!results.length) {
     const empty = node('p', 'club-message');
-    empty.append(node('span', '', 'No close club match from this small list. '));
-    empty.append(clubLink(state.clubCatalog.browse_url, 'Browse all Illinois clubs ↗'));
+    empty.textContent = search ? 'Try another club name or activity.' : 'Try another interest, or browse the full directory.';
     target.append(empty);
-    return;
+  } else {
+    const visibleCount = clubVisibleCounts.get(id) || (search || browsingAll ? CLUB_PAGE_SIZE : limit);
+    const grid = node('div', 'club-grid');
+    for (const result of results.slice(0, visibleCount)) {
+      const card = node('article', 'club-card');
+      card.append(node('h4', '', result.club.name));
+      if (result.club.description.trim()) card.append(node('p', 'club-description', result.club.description));
+      if (result.reason) card.append(node('p', 'club-reason', result.reason));
+      if (result.club.join_status === 'closed') {
+        const membership = node('span', 'club-membership', 'Membership listed as closed');
+        membership.title = 'Check the official page for current membership details';
+        card.append(membership);
+      }
+      const links = node('div', 'club-card-links');
+      const searchFallback = isClubSearchFallback(result.club.url);
+      let linkLabel = 'View / join on OneIllinois ↗';
+      if (searchFallback) linkLabel = 'Find on OneIllinois ↗';
+      else if (result.club.join_status === 'closed') linkLabel = 'View on OneIllinois ↗';
+      const link = clubLink(result.club.url, linkLabel, 'club-link');
+      link.setAttribute('aria-label', `${searchFallback ? 'Find' : 'View'} ${result.club.name} on OneIllinois in a new tab`);
+      links.append(link);
+      const website = safeClubUrl(result.club.website_url);
+      if (website && website !== result.club.url) links.append(clubLink(website, 'Club website ↗', 'club-link club-secondary-link'));
+      card.append(links);
+      grid.append(card);
+    }
+    target.append(grid);
   }
-  const grid = node('div', 'club-grid');
-  for (const result of results) {
-    const card = node('article', 'club-card');
-    card.append(node('h4', '', result.club.name));
-    card.append(node('p', 'club-description', result.club.description));
-    card.append(node('p', 'club-reason', result.reason));
-    const link = clubLink(result.club.url, 'View club page ↗', 'club-link');
-    link.setAttribute('aria-label', `View ${result.club.name} club page in a new tab`);
-    card.append(link);
-    grid.append(card);
+  const actions = node('div', 'club-list-actions');
+  const visibleCount = clubVisibleCounts.get(id) || (search || browsingAll ? CLUB_PAGE_SIZE : limit);
+  if (results.length > visibleCount) {
+    const more = node('button', 'club-action', `Show ${Math.min(CLUB_PAGE_SIZE, results.length - visibleCount)} more (${(results.length - visibleCount).toLocaleString()} remaining)`);
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      clubVisibleCounts.set(id, visibleCount + CLUB_PAGE_SIZE);
+      renderClubSuggestions();
+    });
+    actions.append(more);
   }
-  target.append(grid);
-  target.append(clubLink(state.clubCatalog.browse_url, 'Browse all Illinois clubs ↗', 'club-browse'));
+  if (!search && interests.length) {
+    const toggle = node('button', 'club-action', browsingAll ? 'Back to interest matches' : 'Browse all clubs');
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => {
+      if (browsingAll) clubBrowseAll.delete(id);
+      else clubBrowseAll.add(id);
+      clubVisibleCounts.delete(id);
+      renderClubSuggestions();
+    });
+    actions.append(toggle);
+  }
+  actions.append(clubLink(state.clubCatalog.browse_url, 'Open OneIllinois directory ↗', 'club-browse'));
+  const updated = new Date(state.clubCatalog.updated_at);
+  if (!Number.isNaN(updated.getTime())) actions.append(node('span', 'club-source-note',
+    `OneIllinois snapshot updated ${updated.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}`));
+  target.append(actions);
 }
 
 function renderClubSuggestions() {
@@ -274,6 +386,12 @@ function renderClubSuggestions() {
 function scheduleClubSuggestions() {
   clearTimeout(clubRenderTimer);
   clubRenderTimer = setTimeout(renderClubSuggestions, 150);
+}
+
+function handleClubSearch(event) {
+  const listId = event.target.id.replace('-club-search', '-clubs-list');
+  clubVisibleCounts.delete(listId);
+  scheduleClubSuggestions();
 }
 
 function setAuthMode(mode) {
@@ -1538,6 +1656,10 @@ async function init() {
   byId('guest-find-people').addEventListener('click', () => showAuthScreen('register'));
   byId('auth-back').addEventListener('click', showGuestScreen);
   byId('guest-interests').addEventListener('input', scheduleClubSuggestions);
+  for (const input of document.querySelectorAll('.club-search')) {
+    input.addEventListener('input', handleClubSearch);
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
+  }
   byId('register-tab').addEventListener('click', () => setAuthMode('register'));
   byId('login-tab').addEventListener('click', () => setAuthMode('login'));
   byId('auth-form').addEventListener('submit', handleAuth);

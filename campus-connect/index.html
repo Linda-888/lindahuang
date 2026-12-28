@@ -39,8 +39,10 @@
         <textarea id="guest-interests" rows="3" placeholder="Badminton, photography, hiking" aria-describedby="guest-interest-help"></textarea>
         <p id="guest-interest-help" class="guest-help">Separate interests with commas. Club ideas update as you type.</p>
         <section class="club-panel" aria-labelledby="guest-clubs-title">
-          <div class="club-panel-heading"><h3 id="guest-clubs-title">Illinois clubs you might like</h3><p>Explore the club pages that match what you entered.</p></div>
-          <div id="guest-clubs-list" aria-live="polite"></div>
+          <div class="club-panel-heading"><h3 id="guest-clubs-title">Explore Illinois clubs</h3><p>See matches for your interests or search the full OneIllinois directory.</p></div>
+          <div class="club-search-field"><label for="guest-club-search">Search all clubs</label><input id="guest-club-search" class="club-search" type="search" placeholder="Club name or activity" autocomplete="off"></div>
+          <p id="guest-clubs-status" class="club-results-status" role="status" aria-live="polite"></p>
+          <div id="guest-clubs-list"></div>
         </section>
         <div class="guest-connect"><div><strong>Want to meet someone to do it with?</strong><p>Save your interests, add times you’re free, then send an invitation or join an event conversation.</p></div><button id="guest-find-people" class="button button-primary" type="button">Find people <span aria-hidden="true">↗</span></button></div>
       </section>
@@ -114,8 +116,10 @@
           <div class="view-heading"><div><p class="eyebrow">A good place to start</p><h1 id="match-title">Find someone to join you.</h1><p class="view-subtitle">One shared interest. One shared time. One simple invitation.</p></div><span class="heading-ornament" aria-hidden="true">✳</span></div>
           <div id="match-content" class="match-content" aria-live="polite"></div>
           <section class="club-panel club-panel-compact" aria-labelledby="match-clubs-title">
-            <div class="club-panel-heading"><h2 id="match-clubs-title">Illinois clubs you might like</h2><p>Based on the interests you saved in your profile.</p></div>
-            <div id="match-clubs-list" aria-live="polite"></div>
+            <div class="club-panel-heading"><h2 id="match-clubs-title">Explore Illinois clubs</h2><p>See clubs related to your saved interests, or search every listing.</p></div>
+            <div class="club-search-field"><label for="match-club-search">Search all clubs</label><input id="match-club-search" class="club-search" type="search" placeholder="Club name or activity" autocomplete="off"></div>
+            <p id="match-clubs-status" class="club-results-status" role="status" aria-live="polite"></p>
+            <div id="match-clubs-list"></div>
           </section>
         </section>
 
@@ -162,8 +166,10 @@
                 <div class="field"><label for="hobbies-input">Hobbies and interests</label><textarea id="hobbies-input" rows="3" placeholder="Board games, photography, hiking"></textarea></div>
                 <div class="field"><label for="activities-input">Things you want to do with someone</label><textarea id="activities-input" rows="3" placeholder="Badminton, study together, visit the art museum"></textarea></div>
                 <section class="club-panel" aria-labelledby="profile-clubs-title">
-                  <div class="club-panel-heading"><h3 id="profile-clubs-title">Illinois clubs you might like</h3><p>These ideas change as you add interests above.</p></div>
-                  <div id="profile-clubs-list" aria-live="polite"></div>
+                  <div class="club-panel-heading"><h3 id="profile-clubs-title">Explore Illinois clubs</h3><p>Matches update as you add interests. You can also search every listing.</p></div>
+                  <div class="club-search-field"><label for="profile-club-search">Search all clubs</label><input id="profile-club-search" class="club-search" type="search" placeholder="Club name or activity" autocomplete="off"></div>
+                  <p id="profile-clubs-status" class="club-results-status" role="status" aria-live="polite"></p>
+                  <div id="profile-clubs-list"></div>
                 </section>
               </div>
               <div class="form-section"><div class="form-section-heading"><span>02</span><div><h2>Your free time</h2><p>Share times you’re open to meeting, rather than your whole schedule.</p></div></div>

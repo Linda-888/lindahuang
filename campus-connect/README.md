@@ -6,7 +6,9 @@ Visitors can explore club suggestions without signing in. An account is needed w
 
 In the profile, students can drag on a weekly calendar, tap a 30-minute block, or enter exact free times below it.
 
-As students type hobbies or activities, the profile suggests matching clubs from a small verified Illinois catalog and links to their official pages. The match view shows the same suggestions after saving. For interests outside the catalog, the site links to the full OneIllinois directory.
+Visitors and signed-in students can search the public OneIllinois directory by club name or activity. Together also ranks clubs that match interests entered by a visitor or saved in a profile. Each result links to its OneIllinois page, where students can check details and request to join when membership is open. Some listings have no separate OneIllinois page and link to a name search in the official directory instead.
+
+The bundled directory snapshot contains 1,277 public group listings as of December 28, 2026. It includes some campus departments and services, plus groups whose membership is listed as closed. Membership status can change on OneIllinois.
 
 Students can also reconnect after an event. Someone creates an event and shares its join code. Attendees can privately choose people they would like to meet again; a connection and chat appear only when both people choose each other.
 
@@ -24,6 +26,10 @@ python3 server.py --host 127.0.0.1 --port 8766
 ```
 
 Open <http://127.0.0.1:8766> in your browser. The SQLite database is saved in `data/` so accounts and messages remain after restarting the server. `data/` is ignored by Git.
+
+## Refresh the club directory
+
+From `campus-connect`, run `python3 sync_clubs.py` to fetch the current public OneIllinois directory and rebuild `clubs.json`. The script keeps interest tags that were added to existing listings. You can also parse a saved directory page with `python3 sync_clubs.py --html-file path/to/directory.html`. Review the updated count and run the tests before publishing changes. Together serves this bundled snapshot, so new OneIllinois listings appear after a refresh and redeploy.
 
 ## Host on Render
 
@@ -55,7 +61,8 @@ The profile setup uses guided prompts, not a live AI model. This is a class prot
 From the project folder, run:
 
 ```bash
-python3 -m unittest -v test_server.py
+python3 -m unittest -v test_server.py test_clubs.py
+node --test test_club_search.cjs
 ```
 
-The tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time.
+The API tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time. The catalog and JavaScript tests cover directory integrity, club search, and interest ranking. The JavaScript tests require Node.js.

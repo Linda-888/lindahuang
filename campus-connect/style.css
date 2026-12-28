@@ -150,14 +150,26 @@ a { color: inherit; }
 .club-panel-heading { margin-bottom: 13px; }
 .club-panel-heading h2, .club-panel-heading h3 { margin: 0; font-size: 16px; letter-spacing: -.02em; }
 .club-panel-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.club-search-field { display: grid; gap: 6px; margin-bottom: 10px; }
+.club-search-field label { margin: 0; font-size: 12px; font-weight: 750; }
+.club-search-field input { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid #d8e0d5; border-radius: 10px; background: white; color: var(--ink); font-size: 13px; }
+.club-search-field input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(35,87,68,.12); outline: none; }
+.club-results-status { min-height: 18px; margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .club-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .club-panel-compact .club-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .club-card { display: flex; flex-direction: column; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: white; }
 .club-card h4 { margin: 0 0 6px; font-size: 13px; line-height: 1.35; }
 .club-description { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 0 0 10px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.club-reason { margin: auto 0 9px; color: var(--green); font-size: 11px; line-height: 1.45; font-weight: 700; }
+.club-reason { margin: 0 0 9px; color: var(--green); font-size: 11px; line-height: 1.45; font-weight: 700; }
+.club-membership { display: inline-block; align-self: flex-start; margin: 0 0 9px; padding: 4px 7px; border-radius: 6px; background: #fff4e9; color: #81521e; font-size: 10px; font-weight: 700; }
+.club-card-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: auto; }
 .club-link, .club-browse { color: var(--green); font-size: 11px; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
-.club-browse { display: inline-block; margin-top: 12px; }
+.club-secondary-link { font-weight: 650; }
+.club-list-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 17px; margin-top: 12px; }
+.club-action { padding: 7px 10px; border: 1px solid #cbd8cd; border-radius: 8px; background: white; color: var(--green); font-size: 11px; font-weight: 800; }
+.club-action:hover { background: var(--mint); }
+.club-browse { display: inline-block; }
+.club-source-note { color: var(--muted); font-size: 10px; }
 .club-message { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .club-message a { color: var(--green); font-weight: 800; }
 .club-message .text-button { font-size: 12px; }
