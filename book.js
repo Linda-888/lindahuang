@@ -68,7 +68,7 @@
       question: 'How can an AI security agent analyze a target and stay inside its authorized scope?',
       work: 'I built a local Docker lab with DVWA and mapped a simulated enterprise attack chain to MITRE ATT&CK. The agent follows a repeatable reconnaissance workflow and produces a structured findings report.',
       contextHeading: 'A four-layer safety harness',
-      thread: 'CLAUDE.md defines the local lab and target scope; the recon-a-host skill guides the workflow; FastMCP connects the agent to tools; and a PreToolUse hook checks target scope, tool permissions, and parameters before each call. Eight scope checks allowed 3 in-scope targets and blocked all 5 out-of-scope targets. The report grouped findings into 8 vulnerability classes and paired them with remediation guidance.',
+      thread: 'CLAUDE.md defines the local lab and target scope; the recon-a-host skill guides the workflow; FastMCP connects the agent to tools; and a PreToolUse hook checks target scope, tool permissions, and parameters before each call. Eight scope checks allowed 3 in-scope targets and blocked all 5 out-of-scope targets. The report grouped findings into 6 categories of web security vulnerabilities and paired them with remediation guidance.',
       actions: '',
     },
     'Underwater Robot': {
