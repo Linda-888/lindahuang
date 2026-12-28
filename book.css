@@ -248,6 +248,7 @@ body.chapter-page.chapter-direct main.chapter-main { animation: direct-page-arri
 .meet-hero-links .button { padding: 13px 19px; background: #1c4048; color: #fffaf0; }
 .meet-text-link { color: #a9644d; font: 11px var(--mono); text-decoration: none; border-bottom: 1px solid #be8e79; }
 .meet-hero-links a:hover, .meet-next a:hover { color: #d27551; }
+.meet-photo { display: block; width: 100%; max-width: 420px; height: auto; justify-self: center; border-radius: 3px 28px 3px 3px; box-shadow: 14px 16px 0 #e3e9df; }
 .meet-lens { position: relative; width: 100%; aspect-ratio: 1; max-width: 420px; justify-self: center; border-radius: 50%; background: radial-gradient(circle at 42% 44%,#f6d9c5,#dcebe2 54%,#b9d5ce); box-shadow: 18px 22px 0 #e3e9df, inset 0 0 0 1px #c7d8ce; isolation: isolate; }
 .meet-lens::before, .meet-lens::after { content: ""; position: absolute; border-radius: 50%; border: 1px solid rgba(39,88,91,.38); }
 .meet-lens::before { inset: 12%; }
@@ -347,6 +348,7 @@ body.chapter-page.page-research-health .detail-tint { background: #f3eae3; }
   .meet-hero { width: min(100% - 38px,1180px); grid-template-columns: 1fr; gap: 52px; padding: 54px 0 80px; }
   .meet-hero h1 { font-size: clamp(65px,14vw,100px); }
   .meet-lens { max-width: 330px; }
+  .meet-photo { max-width: 330px; justify-self: start; }
   .meet-story { grid-template-columns: 1fr; gap: 36px; padding: 68px 7vw 78px; }
   .meet-approach { width: min(100% - 38px,1180px); }
   .meet-approach-list { grid-template-columns: 1fr; }
