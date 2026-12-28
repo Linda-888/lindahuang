@@ -233,23 +233,22 @@ main { flex: 1; }
     height: auto;
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 7px 12px;
-    padding: 11px 5vw 0;
+    gap: 0 12px;
+    padding: 7px 5vw 5px;
   }
   .nav .brand { align-self: center; }
-  .nav-social { display: flex; align-items: center; border: 0; padding-left: 0; grid-column: 2; grid-row: 1; }
+  .nav-social { display: flex; align-items: center; gap: 16px; border: 0; padding-left: 0; grid-column: 2; grid-row: 1; }
+  /* Wrap the links so every section is visible without sideways scrolling. */
   .nav > nav {
     grid-column: 1 / -1;
     grid-row: 2;
+    flex-wrap: wrap;
+    gap: 0 16px;
     margin-left: 0;
-    overflow-x: auto;
-    white-space: nowrap;
-    gap: 13px;
-    padding: 4px 0 10px;
-    scrollbar-width: none;
   }
-  .nav > nav::-webkit-scrollbar { display: none; }
-  .nav nav a { font-size: 10px; flex: none; }
+  .nav nav a,
+  .nav-social a { display: inline-flex; align-items: center; min-height: 30px; font-size: 12px; white-space: nowrap; }
+  .nav nav a::after { bottom: 3px; }
   .section { padding: 48px 6vw; }
   .section h2 { font-size: clamp(35px, 8vw, 48px); }
   .home-intro,

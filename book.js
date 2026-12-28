@@ -109,13 +109,23 @@
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
 
+  // The book opens once per visit (per browser tab); later pages appear right away.
+  const introKey = 'book-intro-seen';
+  let introSeen = false;
+  try { introSeen = sessionStorage.getItem(introKey) === '1'; } catch { /* storage unavailable */ }
+  const markIntroSeen = () => {
+    introSeen = true;
+    try { sessionStorage.setItem(introKey, '1'); } catch { /* storage unavailable */ }
+  };
+
   function makeIntro(label, onDone, themeKey = pageTheme || 'projects') {
     if (activeIntro) activeIntro.finish();
-    if (reducedMotion.matches) {
+    if (introSeen || reducedMotion.matches) {
       onDone();
       document.body.classList.add('is-revealed');
       return;
     }
+    markIntroSeen();
 
     const intro = document.createElement('div');
     intro.className = 'mystery-intro';
