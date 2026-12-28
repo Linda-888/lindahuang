@@ -211,8 +211,13 @@ class CampusConnectAPITest(unittest.TestCase):
 
     def test_profile_persists_and_private_routes_require_login(self):
         anonymous = Browser(self.base_url)
-        status, _ = anonymous.request("GET", "/api/me")
-        self.assertEqual(status, 401)
+        for path in ("/api/me", "/api/match", "/api/events", "/api/invitations", "/api/conversations"):
+            with self.subTest(path=path):
+                status, body = anonymous.request("GET", path)
+                self.assertEqual(status, 401)
+                self.assertNotIn("match", body)
+                self.assertNotIn("events", body)
+                self.assertNotIn("conversations", body)
 
         browser, account = self.new_account("Casey")
         profile = {

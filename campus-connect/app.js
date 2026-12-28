@@ -28,6 +28,7 @@ let clubRenderTimer = null;
 const clubBrowseAll = new Set();
 const clubVisibleCounts = new Map();
 let authGeneration = 0;
+let guestScrollBeforeAuth = 0;
 
 const state = {
   me: null,
@@ -409,6 +410,13 @@ function setAuthMode(mode) {
   formError('auth-error');
 }
 
+function renderGuestPreview() {
+  const interest = parsedList(byId('guest-interests').value)[0]?.slice(0, 80) || 'badminton';
+  byId('guest-preview-title').textContent = `A shared interest in ${interest} could start a plan.`;
+  byId('guest-preview-interest').textContent = interest;
+  byId('guest-preview-selected-time').textContent = byId('guest-preview-time').value;
+}
+
 function showGuestScreen() {
   authGeneration += 1;
   byId('auth-password').value = '';
@@ -417,10 +425,12 @@ function showGuestScreen() {
   byId('app-screen').hidden = true;
   byId('guest-actions').hidden = false;
   byId('account-actions').hidden = true;
+  renderGuestPreview();
   renderClubSuggestions();
 }
 
 function showAuthScreen(mode) {
+  if (!byId('guest-screen').hidden) guestScrollBeforeAuth = window.scrollY;
   authGeneration += 1;
   setAuthMode(mode);
   byId('guest-screen').hidden = true;
@@ -1653,9 +1663,14 @@ async function handleAuth(event) {
 
 async function init() {
   byId('header-signin').addEventListener('click', () => showAuthScreen('login'));
-  byId('guest-find-people').addEventListener('click', () => showAuthScreen('register'));
-  byId('auth-back').addEventListener('click', showGuestScreen);
-  byId('guest-interests').addEventListener('input', scheduleClubSuggestions);
+  byId('guest-create-account').addEventListener('click', () => showAuthScreen('register'));
+  byId('guest-preview-signin').addEventListener('click', () => showAuthScreen('login'));
+  byId('guest-preview-time').addEventListener('change', renderGuestPreview);
+  byId('auth-back').addEventListener('click', () => {
+    showGuestScreen();
+    window.scrollTo({ top: guestScrollBeforeAuth, behavior: 'auto' });
+  });
+  byId('guest-interests').addEventListener('input', () => { renderGuestPreview(); scheduleClubSuggestions(); });
   for (const input of document.querySelectorAll('.club-search')) {
     input.addEventListener('input', handleClubSearch);
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });

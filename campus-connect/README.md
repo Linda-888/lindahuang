@@ -2,7 +2,7 @@
 
 A small working prototype for meeting students through things they want to do together. Students enter hobbies, activities, and time windows they are willing to share. The site suggests one person with a shared interest and overlapping free time. An invitation starts a conversation after the other student accepts.
 
-Visitors can explore club suggestions without signing in. An account is needed when they choose to save a profile, find people, or chat. For this class demo, a sign-in ID may be made up as long as it contains `@`; the site does not send or verify email.
+Visitors can browse clubs and try an example match without signing in. They can type interests and choose a sample free time to see how a shared activity and overlapping availability would work. The preview shows no real student or schedule. An account is needed to see real matches, save a profile, invite someone, join an event space, or chat. For this class demo, a sign-in ID may be made up as long as it contains `@`; the site does not send or verify email.
 
 In the profile, students can drag on a weekly calendar, tap a 30-minute block, or enter exact free times below it.
 
@@ -62,7 +62,7 @@ From the project folder, run:
 
 ```bash
 python3 -m unittest -v test_server.py test_clubs.py
-node --test test_club_search.cjs
+node --test test_club_search.cjs test_guest_flow.cjs
 ```
 
-The API tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time. The catalog and JavaScript tests cover directory integrity, club search, and interest ranking. The JavaScript tests require Node.js.
+The API tests start an isolated server and temporary database. They cover matching, invitations, one-to-one and event group chat, event reconnection, follow-up plans, access control, and a case with no shared free time. The catalog and JavaScript tests cover directory integrity, club search, interest ranking, and the visitor preview. The API tests also confirm personal routes stay private for visitors. The JavaScript tests require Node.js.
